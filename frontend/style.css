@@ -1,0 +1,376 @@
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: Arial, sans-serif;
+    background: #f5f6ef;
+    color: #26352c;
+}
+
+
+/* AUTHENTICATION */
+
+.auth-container {
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 20px;
+}
+
+.auth-card {
+    background: white;
+    width: 100%;
+    max-width: 420px;
+    padding: 35px;
+    border-radius: 14px;
+    box-shadow: 0 5px 25px rgba(0,0,0,0.08);
+    text-align: center;
+}
+
+.logo {
+    background: #245c42;
+    color: white;
+    width: 55px;
+    height: 55px;
+    margin: 0 auto 15px;
+    border-radius: 14px;
+    display: grid;
+    place-items: center;
+    font-size: 28px;
+    font-weight: bold;
+}
+
+.auth-card h1 {
+    color: #245c42;
+    margin-bottom: 8px;
+}
+
+.subtitle {
+    color: #777;
+    font-size: 14px;
+    margin-bottom: 25px;
+}
+
+.auth-tabs {
+    display: flex;
+    margin-bottom: 25px;
+    border-bottom: 1px solid #ddd;
+}
+
+.tab {
+    width: 50%;
+    padding: 12px;
+    border: none;
+    background: white;
+    cursor: pointer;
+    font-size: 15px;
+}
+
+.tab.active {
+    color: #245c42;
+    border-bottom: 3px solid #245c42;
+    font-weight: bold;
+}
+
+.auth-card form {
+    text-align: left;
+}
+
+.auth-card label {
+    display: block;
+    margin: 15px 0 7px;
+    font-size: 14px;
+    font-weight: bold;
+}
+
+.auth-card input {
+    width: 100%;
+    padding: 13px;
+    border: 1px solid #ddd;
+    border-radius: 7px;
+    font-size: 15px;
+}
+
+
+/* BUTTONS */
+
+.primary-btn {
+    background: #245c42;
+    color: white;
+    padding: 12px 20px;
+    border: none;
+    border-radius: 7px;
+    cursor: pointer;
+    font-size: 15px;
+}
+
+.primary-btn:hover {
+    background: #19452f;
+}
+
+.auth-card .primary-btn {
+    width: 100%;
+    margin-top: 25px;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+    outline: 3px solid #d59c38;
+    outline-offset: 3px;
+}
+
+button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+
+/* NAVBAR */
+
+.navbar {
+    background: #245c42;
+    color: white;
+    padding: 18px 7%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 23px;
+    font-weight: bold;
+}
+
+.brand-icon {
+    background: white;
+    color: #245c42;
+    padding: 7px 12px;
+    border-radius: 7px;
+}
+
+.user-area {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+}
+
+.logout-btn {
+    background: white;
+    color: #245c42;
+    border: none;
+    border-radius: 6px;
+    padding: 9px 15px;
+    cursor: pointer;
+}
+
+
+/* DASHBOARD */
+
+.dashboard {
+    max-width: 1100px;
+    margin: 35px auto;
+    padding: 0 20px;
+}
+
+.page-heading {
+    margin-bottom: 25px;
+}
+
+.page-heading h1 {
+    font-size: 28px;
+    margin-bottom: 8px;
+}
+
+.page-heading p {
+    color: #777;
+}
+
+
+/* STATISTICS */
+
+.stats-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 18px;
+    margin-bottom: 25px;
+}
+
+.stat-card {
+    background: white;
+    padding: 23px;
+    border-radius: 10px;
+    border-left: 5px solid #245c42;
+    box-shadow: 0 3px 12px rgba(0,0,0,0.04);
+}
+
+.stat-label {
+    color: #777;
+    font-size: 14px;
+}
+
+.stat-card h2 {
+    margin-top: 12px;
+    font-size: 30px;
+    color: #245c42;
+}
+
+
+/* CONTENT SECTIONS */
+
+.content-card {
+    background: white;
+    padding: 25px;
+    margin-bottom: 25px;
+    border-radius: 10px;
+    box-shadow: 0 3px 12px rgba(0,0,0,0.04);
+}
+
+.section-heading {
+    margin-bottom: 20px;
+}
+
+.section-heading h2 {
+    margin-bottom: 7px;
+}
+
+.section-heading p {
+    color: #777;
+    font-size: 14px;
+}
+
+.surah-controls {
+    display: flex;
+    gap: 12px;
+}
+
+.surah-controls select {
+    flex: 1;
+    padding: 12px;
+    border: 1px solid #ddd;
+    border-radius: 7px;
+    font-size: 15px;
+}
+
+
+/* AYAH CARDS */
+
+.ayah-card {
+    padding: 20px;
+    border: 1px solid #e5e8df;
+    border-radius: 9px;
+    margin-bottom: 15px;
+}
+
+.ayah-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 15px;
+}
+
+.ayah-number {
+    font-weight: bold;
+    color: #245c42;
+}
+
+.ayah-text {
+    font-size: 25px;
+    line-height: 2;
+    text-align: right;
+    direction: rtl;
+    margin: 15px 0;
+}
+
+.ayah-bottom {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.status {
+    padding: 7px 12px;
+    border-radius: 20px;
+    font-size: 13px;
+    font-weight: bold;
+}
+
+.status.memorized {
+    background: #e0f1e5;
+    color: #245c42;
+}
+
+.status.forgotten {
+    background: #fff0df;
+    color: #945018;
+}
+
+.status.not-memorized {
+    background: #eeeeee;
+    color: #444;
+}
+
+.empty-message {
+    text-align: center;
+    padding: 30px;
+    color: #888;
+}
+
+.message {
+    margin-top: 15px;
+    color: #245c42;
+    text-align: center;
+}
+
+.hidden {
+    display: none !important;
+}
+
+
+/* MOBILE RESPONSIVENESS */
+
+@media (max-width: 650px) {
+
+    .navbar {
+        padding: 15px;
+    }
+
+    .brand {
+        font-size: 18px;
+    }
+
+    .user-area {
+        gap: 8px;
+        font-size: 13px;
+    }
+
+    .stats-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .surah-controls {
+        flex-direction: column;
+    }
+
+    .ayah-text {
+        font-size: 21px;
+    }
+
+    .dashboard {
+        margin-top: 25px;
+    }
+
+    .auth-card {
+        padding: 25px;
+    }
+}
