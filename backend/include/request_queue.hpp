@@ -1,78 +1,66 @@
 #pragma once
-#include <condition_variable>
-#include <cstdint>
-#include <mutex>
-#include <string>
-#include <vector>
 
-enum RequestType {
-    REQ_SIGNUP = 1,
-    REQ_MEMORIZE = 2
-};
+#include "models.hpp"
+#include "httplib.h"
+#include <condition_variable>
+#include <mutex>
+#include <queue>
+#include <string>
+
+enum class MutationType { Signup, Memorize, Logout };
 
 struct MutationRequest {
-    RequestType type;
-    uint32_t student_id;
-    uint16_t ayah_id;
-    std::string username;
-    uint64_t password_hash;
-    uint64_t password_salt;
-    std::string token;
+    explicit MutationRequest(MutationType type) : type(type) {}
 
-    // Synchronization for synchronous HTTP response
+    MutationType type;
+    std::string username;
+    uint64_t password_hash = 0;
+    uint64_t password_salt = 0;
+    std::string token;
+    uint16_t ayah_id = 0;
+
+    httplib::StatusCode status = httplib::StatusCode::InternalServerError_500;
+    std::string response;
     bool done = false;
-    int http_status = 200;
-    std::string response_json;
-    std::mutex mtx;
-    std::condition_variable cv;
+    std::mutex mutex;
+    std::condition_variable completed;
 };
 
-class CircularRequestQueue {
-private:
-    std::vector<MutationRequest*> ring_;
-    size_t head_ = 0;
-    size_t tail_ = 0;
-    size_t size_ = 0;
-    size_t capacity_;
-    bool stopped_ = false;
-
-    std::mutex queue_mtx_;
-    std::condition_variable not_empty_;
-    std::condition_variable not_full_;
-
+class RequestQueue {
 public:
-    explicit CircularRequestQueue(size_t capacity = 256)
-        : ring_(capacity, nullptr), capacity_(capacity) {}
-
-    bool push(MutationRequest* req) {
-        std::unique_lock<std::mutex> lock(queue_mtx_);
-        not_full_.wait(lock, [&] { return size_ < capacity_ || stopped_; });
+    bool push(MutationRequest& request) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        space_.wait(lock, [this] { return stopped_ || requests_.size() < capacity_; });
         if (stopped_) return false;
 
-        ring_[tail_] = req;
-        tail_ = (tail_ + 1) % capacity_;
-        size_++;
-        not_empty_.notify_one();
+        requests_.push(&request);
+        ready_.notify_one();
         return true;
     }
 
     MutationRequest* pop() {
-        std::unique_lock<std::mutex> lock(queue_mtx_);
-        not_empty_.wait(lock, [&] { return size_ > 0 || stopped_; });
-        if (size_ == 0 && stopped_) return nullptr;
+        std::unique_lock<std::mutex> lock(mutex_);
+        ready_.wait(lock, [this] { return stopped_ || !requests_.empty(); });
+        if (requests_.empty()) return nullptr;
 
-        MutationRequest* req = ring_[head_];
-        ring_[head_] = nullptr;
-        head_ = (head_ + 1) % capacity_;
-        size_--;
-        not_full_.notify_one();
-        return req;
+        MutationRequest* request = requests_.front();
+        requests_.pop();
+        space_.notify_one();
+        return request;
     }
 
     void stop() {
-        std::lock_guard<std::mutex> lock(queue_mtx_);
+        std::lock_guard<std::mutex> lock(mutex_);
         stopped_ = true;
-        not_empty_.notify_all();
-        not_full_.notify_all();
+        ready_.notify_all();
+        space_.notify_all();
     }
+
+private:
+    static constexpr std::size_t capacity_ = 256;
+    std::queue<MutationRequest*> requests_;
+    std::mutex mutex_;
+    std::condition_variable ready_;
+    std::condition_variable space_;
+    bool stopped_ = false;
 };

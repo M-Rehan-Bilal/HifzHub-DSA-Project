@@ -1,443 +1,235 @@
+"use strict";
 
-const API_BASE = "http://localhost:8080";
-
-// Current authentication state
-let currentToken = null;
-let currentUsername = null;
+const byId = id => document.getElementById(id);
+const API_BASE = document.querySelector('meta[name="hifzhub-api"]').content.replace(/\/$/, "");
+const authMessage = byId("auth-message");
+const dashboardMessage = byId("dashboard-message");
+const surahSelect = byId("surah-select");
+const ayahContainer = byId("ayah-container");
 
 let authMode = "login";
+let session = null;
+let dashboardBusy = false;
 
+async function apiRequest(path, { method = "GET", body, token } = {}) {
+    const headers = {};
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (token) headers.Authorization = "Bearer " + token;
 
-// ======================================
-// 1. HELPER FUNCTION FOR API REQUESTS
-// ======================================
-
-async function apiRequest(path, method = "GET", body = null) {
-
-    const headers = {
-        "Content-Type": "application/json"
-    };
-
-    if (currentToken) {
-        headers["Authorization"] = "Bearer " + currentToken;
+    let response;
+    try {
+        response = await fetch(API_BASE + path, {
+            method, headers, body: body === undefined ? undefined : JSON.stringify(body)
+        });
+    } catch {
+        throw new Error("Could not reach the HifzHub server.");
     }
 
-    const options = {
-        method: method,
-        headers: headers
-    };
-
-    if (body !== null) {
-        options.body = JSON.stringify(body);
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        const error = new Error(result.error || "The request failed.");
+        error.status = response.status;
+        throw error;
     }
-
-    const response = await fetch(API_BASE + path, options);
-
-    const data = await response.json();
-
-    if (!response.ok || data.success === false) {
-        throw new Error(data.message || "Request failed.");
-    }
-
-    return data;
+    return result;
 }
-
-
-// ======================================
-// 2. SWITCH LOGIN / SIGNUP
-// ======================================
 
 function showAuthForm(mode) {
-
     authMode = mode;
-
-    const loginTab = document.getElementById("login-tab");
-    const signupTab = document.getElementById("signup-tab");
-    const submitButton = document.getElementById("auth-submit");
-
-    loginTab.classList.toggle("active", mode === "login");
-    signupTab.classList.toggle("active", mode === "signup");
-
-    submitButton.textContent =
-        mode === "login" ? "Login" : "Create Account";
-
-    document.getElementById("auth-message").textContent = "";
+    const login = mode === "login";
+    byId("login-tab").classList.toggle("active", login);
+    byId("signup-tab").classList.toggle("active", !login);
+    byId("login-tab").setAttribute("aria-pressed", login);
+    byId("signup-tab").setAttribute("aria-pressed", !login);
+    byId("auth-submit").textContent = login ? "Login" : "Create Account";
+    byId("password").autocomplete = login ? "current-password" : "new-password";
+    authMessage.textContent = "";
 }
 
+function clearSession(message = "") {
+    session = null;
+    setDashboardBusy(false);
+    sessionStorage.removeItem("hifzhub-session");
+    byId("dashboard-screen").classList.add("hidden");
+    byId("auth-screen").classList.remove("hidden");
+    byId("auth-form").reset();
+    byId("ayah-list").classList.add("hidden");
+    ayahContainer.replaceChildren();
+    surahSelect.value = "";
+    showAuthForm("login");
+    authMessage.textContent = message;
+    byId("username").focus();
+}
 
-// ======================================
-// 3. SIGNUP AND LOGIN
-// ======================================
+function showDashboard(account) {
+    session = account;
+    byId("memorized-count").textContent = "–";
+    byId("forgotten-count").textContent = "–";
+    byId("not-memorized-count").textContent = "–";
+    sessionStorage.setItem("hifzhub-session", JSON.stringify(account));
+    dashboardMessage.textContent = "";
+    byId("welcome-user").textContent = "Welcome, " + account.username;
+    byId("auth-screen").classList.add("hidden");
+    byId("dashboard-screen").classList.remove("hidden");
+    surahSelect.focus();
+}
 
-document.getElementById("auth-form")
-.addEventListener("submit", async function(event) {
+function setDashboardBusy(busy) {
+    dashboardBusy = busy;
+    byId("load-surah-btn").disabled = busy;
+    surahSelect.disabled = busy;
+    for (const button of ayahContainer.querySelectorAll("button")) {
+        button.disabled = busy;
+    }
+}
 
+async function dashboardAction(action) {
+    if (!session || dashboardBusy) return;
+    const token = session.token;
+    setDashboardBusy(true);
+    dashboardMessage.textContent = "";
+    try {
+        await action(token);
+    } catch (error) {
+        if (session?.token !== token) return;
+        if (error.status === 401) {
+            clearSession("Your session ended. Please log in again.");
+        } else {
+            dashboardMessage.textContent = error.message;
+        }
+    } finally {
+        if (session?.token === token) setDashboardBusy(false);
+    }
+}
+
+async function readProgress(token) {
+    const result = await apiRequest("/progress", { token });
+    if (session?.token !== token) return;
+    byId("memorized-count").textContent = result.memorized;
+    byId("forgotten-count").textContent = result.forgotten;
+    byId("not-memorized-count").textContent = result.not_memorized;
+}
+
+byId("login-tab").addEventListener("click", () => showAuthForm("login"));
+byId("signup-tab").addEventListener("click", () => showAuthForm("signup"));
+
+byId("auth-form").addEventListener("submit", async event => {
     event.preventDefault();
-
-    const username =
-        document.getElementById("username").value.trim();
-
-    const password =
-        document.getElementById("password").value;
-
-    const message =
-        document.getElementById("auth-message");
-
-    const submitButton =
-        document.getElementById("auth-submit");
-
-    if (!username || !password) {
-        message.textContent = "Enter both username and password.";
+    const username = byId("username").value.trim();
+    const password = byId("password").value;
+    if (!username || new TextEncoder().encode(username).length > 23) {
+        authMessage.textContent = "Use a username between 1 and 23 bytes.";
         return;
     }
 
-    submitButton.disabled = true;
-    message.textContent = "Please wait...";
-
+    const controls = ["auth-submit", "login-tab", "signup-tab"].map(byId);
+    controls.forEach(control => { control.disabled = true; });
+    authMessage.textContent = "Please wait…";
     try {
-
-        if (authMode === "signup") {
-
-            const result = await apiRequest(
-                "/signup",
-                "POST",
-                {
-                    username: username,
-                    password: password
-                }
-            );
-
-            message.textContent =
-                result.message || "Account created. Please log in.";
-
-            // Switch to login after successful registration
-            showAuthForm("login");
-
-            document.getElementById("username").value = username;
-            document.getElementById("password").value = "";
-
-        } else {
-
-            const result = await apiRequest(
-                "/login",
-                "POST",
-                {
-                    username: username,
-                    password: password
-                }
-            );
-
-            currentToken = result.token;
-            currentUsername = result.username || username;
-
-            sessionStorage.setItem("token", currentToken);
-            sessionStorage.setItem("username", currentUsername);
-
-            showDashboard();
-
-        }
-
+        const result = await apiRequest("/" + authMode, {
+            method: "POST", body: { username, password }
+        });
+        byId("password").value = "";
+        showDashboard({ username, token: result.token });
+        await dashboardAction(readProgress);
     } catch (error) {
-
-        message.textContent = error.message;
-
+        authMessage.textContent = error.message;
     } finally {
-
-        submitButton.disabled = false;
-
+        controls.forEach(control => { control.disabled = false; });
     }
-
 });
 
-
-// ======================================
-// 4. SHOW DASHBOARD
-// ======================================
-
-function showDashboard() {
-
-    document.getElementById("auth-screen")
-        .classList.add("hidden");
-
-    document.getElementById("dashboard-screen")
-        .classList.remove("hidden");
-
-    document.getElementById("welcome-user")
-        .textContent = "Welcome, " + currentUsername;
-
-}
-
-
-// ======================================
-// 5. LOAD A SURAH
-// ======================================
-
-document.getElementById("load-surah-btn")
-.addEventListener("click", loadSurah);
-
-
-async function loadSurah() {
-
-    const surahNumber =
-        document.getElementById("surah-select").value;
-
-    const container =
-        document.getElementById("ayah-container");
-
-    const heading =
-        document.getElementById("surah-heading");
-
-    if (!surahNumber) {
-        alert("Please select a Surah first.");
-        return;
-    }
-
-    container.textContent = "Loading ayat...";
-
-    try {
-
-        const result = await apiRequest(
-            `/surahs/${surahNumber}/ayahs?sort=number`
-        );
-
-        heading.textContent =
-            result.surah_name || "Selected Surah";
-
-        renderAyahs(result.ayahs);
-
-        updateStatistics(result.ayahs);
-
-    } catch (error) {
-
-        container.textContent = error.message;
-
-    }
-
-}
-
-
-// ======================================
-// 6. DISPLAY AYAH CARDS
-// ======================================
-
 function renderAyahs(ayahs) {
-
-    const container =
-        document.getElementById("ayah-container");
-
-    container.replaceChildren();
-
-    if (!ayahs || ayahs.length === 0) {
-
-        container.textContent = "No ayat found.";
-
-        return;
-    }
-
-    ayahs.forEach(ayah => {
-
-        const card = document.createElement("div");
+    const cards = ayahs.map(ayah => {
+        const card = document.createElement("article");
         card.className = "ayah-card";
 
-        // Ayah number
-        const top = document.createElement("div");
-        top.className = "ayah-top";
-
-        const number = document.createElement("span");
+        const number = document.createElement("h3");
         number.className = "ayah-number";
         number.textContent = "Ayah " + ayah.ayah_number;
 
-        top.appendChild(number);
-
-        // Arabic text
         const text = document.createElement("p");
         text.className = "ayah-text";
         text.dir = "rtl";
         text.lang = "ar";
         text.textContent = ayah.text;
 
-        // Bottom section
         const bottom = document.createElement("div");
         bottom.className = "ayah-bottom";
-
         const status = document.createElement("span");
-        status.className = "status";
+        const due = document.createElement("span");
+        due.className = "due-date";
+        bottom.append(status, due);
+        displayProgress(ayah);
 
-        updateStatusAppearance(status, ayah.status);
-
-        bottom.appendChild(status);
-
-        // Memorization button
         if (ayah.status !== "Memorized") {
-
             const button = document.createElement("button");
-
+            button.type = "button";
             button.className = "primary-btn";
             button.textContent = "Mark as Memorized";
+            button.setAttribute("aria-label", "Mark ayah " + ayah.ayah_number + " as memorized");
+            button.addEventListener("click", () => dashboardAction(async token => {
+                const result = await apiRequest(`/ayahs/${ayah.id}/memorize`, { method: "POST", token });
+                if (session?.token !== token) return;
 
-            button.addEventListener("click", function() {
-                markAsMemorized(ayah.id, button);
-            });
-
-            bottom.appendChild(button);
+                displayProgress(result);
+                button.remove();
+                status.tabIndex = -1;
+                status.focus();
+                dashboardMessage.textContent = "Ayah " + ayah.ayah_number + " marked as Memorized.";
+                await readProgress(token);
+            }));
+            bottom.append(button);
         }
 
-        card.appendChild(top);
-        card.appendChild(text);
-        card.appendChild(bottom);
+        card.append(number, text, bottom);
+        return card;
 
-        container.appendChild(card);
-
+        function displayProgress(progress) {
+            status.textContent = progress.status;
+            status.className = "status " + progress.status.toLowerCase().replaceAll(" ", "-");
+            due.textContent = progress.due_minutes
+                ? "First revision due " + new Date(progress.due_minutes * 60000).toLocaleString()
+                : "";
+            due.hidden = !progress.due_minutes;
+        }
     });
 
+    ayahContainer.replaceChildren(...cards);
 }
 
+byId("surah-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const number = surahSelect.value;
+    const name = surahSelect.selectedOptions[0].textContent;
+    dashboardAction(async token => {
+        const result = await apiRequest(`/surahs/${number}/ayahs?sort=number`, { token });
+        if (session?.token !== token) return;
 
-// ======================================
-// 7. UPDATE STATUS APPEARANCE
-// ======================================
+        byId("surah-heading").textContent = name;
+        renderAyahs(result.ayahs);
+        byId("ayah-list").classList.remove("hidden");
+        byId("surah-heading").focus();
+    });
+});
 
-function updateStatusAppearance(element, status) {
-
-    element.textContent = status;
-
-    element.className = "status";
-
-    if (status === "Memorized") {
-
-        element.classList.add("memorized");
-
-    } else if (status === "Forgotten") {
-
-        element.classList.add("forgotten");
-
-    } else {
-
-        element.classList.add("not-memorized");
-
-    }
-
-}
-
-
-// ======================================
-// 8. MARK AYAH AS MEMORIZED
-// ======================================
-
-async function markAsMemorized(ayahId, button) {
-
-    button.disabled = true;
-    button.textContent = "Saving...";
-
+byId("logout-btn").addEventListener("click", async () => {
+    if (!session) return;
+    const token = session.token;
+    clearSession();
     try {
-
-        await apiRequest(
-            `/ayahs/${ayahId}/memorize`,
-            "POST",
-            {}
-        );
-
-        document.getElementById("dashboard-message")
-            .textContent = "Ayah successfully marked as Memorized!";
-
-        // Reload from backend to display actual saved status
-        await loadSurah();
-
+        await apiRequest("/logout", { method: "POST", token });
     } catch (error) {
-
-        document.getElementById("dashboard-message")
-            .textContent = error.message;
-
-        button.disabled = false;
-        button.textContent = "Mark as Memorized";
-
+        if (!session) authMessage.textContent = error.message;
     }
-
-}
-
-
-// ======================================
-// 9. UPDATE SURAH STATISTICS
-// ======================================
-
-function updateStatistics(ayahs) {
-
-    let memorized = 0;
-    let forgotten = 0;
-    let notMemorized = 0;
-
-    ayahs.forEach(ayah => {
-
-        if (ayah.status === "Memorized") {
-
-            memorized++;
-
-        } else if (ayah.status === "Forgotten") {
-
-            forgotten++;
-
-        } else {
-
-            notMemorized++;
-
-        }
-
-    });
-
-    document.getElementById("memorized-count")
-        .textContent = memorized;
-
-    document.getElementById("forgotten-count")
-        .textContent = forgotten;
-
-    document.getElementById("not-memorized-count")
-        .textContent = notMemorized;
-
-}
-
-
-// ======================================
-// 10. LOGOUT
-// ======================================
-
-document.getElementById("logout-btn")
-.addEventListener("click", function() {
-
-    currentToken = null;
-    currentUsername = null;
-
-    sessionStorage.removeItem("token");
-    sessionStorage.removeItem("username");
-
-    document.getElementById("dashboard-screen")
-        .classList.add("hidden");
-
-    document.getElementById("auth-screen")
-        .classList.remove("hidden");
-
-    document.getElementById("auth-form").reset();
-
-    showAuthForm("login");
-
 });
 
-
-// ======================================
-// 11. RESTORE SESSION ON PAGE REFRESH
-// ======================================
-
-window.addEventListener("DOMContentLoaded", function() {
-
-    const savedToken = sessionStorage.getItem("token");
-    const savedUsername = sessionStorage.getItem("username");
-
-    if (savedToken && savedUsername) {
-
-        currentToken = savedToken;
-        currentUsername = savedUsername;
-
-        showDashboard();
-
+try {
+    const saved = JSON.parse(sessionStorage.getItem("hifzhub-session"));
+    if (saved?.username && saved?.token) {
+        showDashboard(saved);
+        dashboardAction(readProgress);
     }
-
-});
+} catch {
+    clearSession();
+}

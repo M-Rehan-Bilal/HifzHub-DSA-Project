@@ -32,28 +32,9 @@ body {
     text-align: center;
 }
 
-.logo {
-    background: #245c42;
-    color: white;
-    width: 55px;
-    height: 55px;
-    margin: 0 auto 15px;
-    border-radius: 14px;
-    display: grid;
-    place-items: center;
-    font-size: 28px;
-    font-weight: bold;
-}
-
 .auth-card h1 {
     color: #245c42;
     margin-bottom: 8px;
-}
-
-.subtitle {
-    color: #777;
-    font-size: 14px;
-    margin-bottom: 25px;
 }
 
 .auth-tabs {
@@ -121,7 +102,7 @@ body {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible {
-    outline: 3px solid #d59c38;
+    outline: 3px solid #8e610c;
     outline-offset: 3px;
 }
 
@@ -148,13 +129,6 @@ button:disabled {
     gap: 10px;
     font-size: 23px;
     font-weight: bold;
-}
-
-.brand-icon {
-    background: white;
-    color: #245c42;
-    padding: 7px 12px;
-    border-radius: 7px;
 }
 
 .user-area {
@@ -190,10 +164,6 @@ button:disabled {
     margin-bottom: 8px;
 }
 
-.page-heading p {
-    color: #777;
-}
-
 
 /* STATISTICS */
 
@@ -213,7 +183,7 @@ button:disabled {
 }
 
 .stat-label {
-    color: #777;
+    color: #526158;
     font-size: 14px;
 }
 
@@ -242,11 +212,6 @@ button:disabled {
     margin-bottom: 7px;
 }
 
-.section-heading p {
-    color: #777;
-    font-size: 14px;
-}
-
 .surah-controls {
     display: flex;
     gap: 12px;
@@ -270,14 +235,8 @@ button:disabled {
     margin-bottom: 15px;
 }
 
-.ayah-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 15px;
-}
-
 .ayah-number {
+    font-size: 1rem;
     font-weight: bold;
     color: #245c42;
 }
@@ -320,16 +279,24 @@ button:disabled {
     color: #444;
 }
 
-.empty-message {
-    text-align: center;
-    padding: 30px;
-    color: #888;
+.due-date {
+    font-size: 0.9rem;
+    color: #526158;
 }
 
 .message {
     margin-top: 15px;
     color: #245c42;
     text-align: center;
+}
+
+#dashboard-message {
+    margin-bottom: 20px;
+    text-align: left;
+}
+
+#dashboard-message:empty {
+    margin: 0;
 }
 
 .hidden {

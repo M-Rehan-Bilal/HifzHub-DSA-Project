@@ -1,0 +1,24 @@
+# Compiled executables
+/hifzhub
+/hifzhub.exe
+
+# C++ compilation files
+*.o
+*.obj
+*.out
+
+# Temporary and recovery files
+*.tmp
+*.pending
+
+# Python cache
+__pycache__/
+*.pyc
+
+# IDE settings
+.vscode/
+.idea/
+
+# Operating system files
+.DS_Store
+Thumbs.db

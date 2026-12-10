@@ -1,152 +1,559 @@
-#include "../include/storage.hpp"
+#include "storage.hpp"
+
+#include <cstring>
 #include <fstream>
-#include <iostream>
+#include <utility>
 
+namespace {
+
+namespace fs = std::filesystem;
+
+constexpr FileHeader EMPTY_DATA_HEADER{
+    {'H', 'F', 'Z', 'H'}, FileVersion::Initial, 0
+};
+
+constexpr uint64_t SINGLE_RECORD = 1;
+
+constexpr auto READ_WRITE =
+    std::ios::binary | std::ios::in | std::ios::out;
+
+#pragma pack(push, 1)
+
+struct LegacyAyahRecord {
+    uint16_t global_id;
+    uint8_t surah_num;
+    uint8_t ayah_num;
+    char text[NORMALIZED_TEXT_BYTES];
+};
+
+#pragma pack(pop)
+
+// Read a fixed-size binary record
 template <typename T>
-bool write_data(std::ostream& out, const T& data) {
-    out.write((const char*)&data, sizeof(T));
-    return out.good();
+bool read_record(std::istream& in, T& record) {
+    return bool(in.read(
+        reinterpret_cast<char*>(&record),
+        sizeof(record)
+    ));
 }
 
+// Write a fixed-size binary record
 template <typename T>
-bool read_data(std::istream& in, T& data) {
-    in.read((char*)&data, sizeof(T));
-    return in.gcount() == sizeof(T);
+bool write_record(std::ostream& out, const T& record) {
+    return bool(out.write(
+        reinterpret_cast<const char*>(&record),
+        sizeof(record)
+    ));
 }
 
-BinaryStorage::BinaryStorage(const std::string& data_dir) : dir_(data_dir) {}
+// Create a file header
+FileHeader make_data_header(uint64_t count) {
+    FileHeader header = EMPTY_DATA_HEADER;
+    header.record_count = count;
+    return header;
+}
 
-bool BinaryStorage::ensure_file_with_header(const std::string& path) {
-    std::ifstream check(path, std::ios::binary);
-    if (check.good()) {
-        FileHeader hdr{};
-        if (read_data(check, hdr) && std::strncmp(hdr.magic, "HFZH", 4) == 0) {
-            return true;
-        }
-        std::cerr << "Invalid header in: " << path << "\n";
+// Read and validate a file header
+bool read_header(std::istream& in, FileHeader& header) {
+    return read_record(in, header) &&
+           std::memcmp(
+               header.magic,
+               EMPTY_DATA_HEADER.magic,
+               sizeof(header.magic)
+           ) == 0;
+}
+
+// Calculate the byte offset of a fixed-size record
+template <typename T>
+std::streamoff record_offset(uint64_t index) {
+    return sizeof(FileHeader) + index * sizeof(T);
+}
+
+// Check whether the file contains enough bytes
+bool has_records(std::istream& in,
+                 std::streamoff minimum_size) {
+    in.seekg(0, std::ios::end);
+
+    const auto size = in.tellg();
+
+    in.seekg(sizeof(FileHeader));
+
+    return in && size >= minimum_size;
+}
+
+// Create a binary file if it does not already exist
+bool create_file(const fs::path& path,
+                 uint64_t count = 0) {
+    if (fs::exists(path))
+        return true;
+
+    std::ofstream out(path, std::ios::binary);
+
+    const FileHeader header = make_data_header(count);
+
+    if (!write_record(out, header))
+        return false;
+
+    out.close();
+
+    return bool(out);
+}
+
+// Update the record count inside the file header
+bool write_count(std::ostream& out, uint64_t count) {
+    out.seekp(offsetof(FileHeader, record_count));
+
+    return write_record(out, count) &&
+           bool(out.flush());
+}
+
+} // namespace
+
+
+// Temporary record used for interrupted-write recovery
+
+#pragma pack(push, 1)
+
+struct BinaryStorage::PendingMemorization {
+    UserHeader header;
+    AyahProgress progress;
+    HistoryRecord history;
+    uint64_t history_index;
+};
+
+#pragma pack(pop)
+
+
+// Constructor
+
+BinaryStorage::BinaryStorage(fs::path data_dir)
+    : dir_(std::move(data_dir)) {}
+
+
+// Initialize binary storage
+
+bool BinaryStorage::init(
+    SystemConfig& config,
+    std::vector<AyahRecord>& ayahs,
+    std::vector<UserDiskRecord>& users
+) {
+    if (!load_ayahs(ayahs) ||
+        !load_config(config) ||
+        !create_file(dir_ / "users.bin") ||
+        !create_file(dir_ / "history.log")) {
         return false;
     }
 
-    std::ofstream out(path, std::ios::binary);
-    if (!out) return false;
-    FileHeader hdr{{'H', 'F', 'Z', 'H'}, 1, 0};
-    write_data(out, hdr);
-    out.flush();
-    return out.good();
+    std::ifstream history(
+        dir_ / "history.log",
+        std::ios::binary
+    );
+
+    FileHeader header{};
+
+    if (!read_header(history, header) ||
+        header.version != FileVersion::Initial ||
+        header.record_count >
+            (fs::file_size(dir_ / "history.log") -
+             sizeof(FileHeader)) / sizeof(HistoryRecord)) {
+        return false;
+    }
+
+    history.close();
+
+    return recover_memorization() &&
+           load_users(users);
 }
 
-bool BinaryStorage::init_all(SystemConfig& cfg,
-                             std::vector<AyahRecord>& ayahs,
-                             std::vector<UserDiskRecord>& users) {
-    if (!load_or_create_config(cfg)) return false;
-    if (!load_ayahs(ayahs)) return false;
-    if (!ensure_file_with_header(dir_ + "/users.bin")) return false;
-    if (!ensure_file_with_header(dir_ + "/history.log")) return false;
-    if (!ensure_file_with_header(dir_ + "/history.idx")) return false;
-    if (!ensure_file_with_header(dir_ + "/snapshots.bin")) return false;
-    if (!ensure_file_with_header(dir_ + "/snapshots.idx")) return false;
-    return load_users(users);
-}
 
-bool BinaryStorage::load_or_create_config(SystemConfig& cfg) {
-    std::string path = dir_ + "/config.bin";
+// Load system configuration
+
+bool BinaryStorage::load_config(SystemConfig& config) {
+    const auto path = dir_ / "config.bin";
+
+    // Create the configuration file on first run
+    if (!fs::exists(path)) {
+        const auto temp = dir_ / "config.tmp";
+
+        std::ofstream out(temp, std::ios::binary);
+
+        const FileHeader header =
+            make_data_header(SINGLE_RECORD);
+
+        if (!write_record(out, header) ||
+            !write_record(out, config)) {
+            return false;
+        }
+
+        out.close();
+
+        if (!out)
+            return false;
+
+        fs::rename(temp, path);
+    }
+
     std::ifstream in(path, std::ios::binary);
-    if (in.good()) {
-        FileHeader hdr{};
-        if (!read_data(in, hdr) || std::strncmp(hdr.magic, "HFZH", 4) != 0) return false;
-        return read_data(in, cfg);
-    }
 
-    cfg = SystemConfig{15, 3600, 10, 5, 50, {1, 3, 7, 14, 30}, 1, 0, {0, 0}};
-    return save_config(cfg);
+    FileHeader header{};
+
+    return read_header(in, header) &&
+           header.version == FileVersion::Initial &&
+           header.record_count == SINGLE_RECORD &&
+           read_record(in, config) &&
+           config.max_submissions_per_window <= UINT16_MAX &&
+           config.allow_registrations <= ConfigFlag::Enabled &&
+           config.system_lock_mode <= ConfigFlag::Enabled;
 }
 
-bool BinaryStorage::save_config(const SystemConfig& cfg) {
-    std::ofstream out(dir_ + "/config.bin", std::ios::binary | std::ios::trunc);
-    if (!out) return false;
-    FileHeader hdr{{'H', 'F', 'Z', 'H'}, 1, 1};
-    write_data(out, hdr);
-    write_data(out, cfg);
-    out.flush();
-    return out.good();
+
+// Load all ayat from ayahs.bin
+
+bool BinaryStorage::load_ayahs(
+    std::vector<AyahRecord>& ayahs
+) {
+    std::ifstream in(
+        dir_ / "ayahs.bin",
+        std::ios::binary
+    );
+
+    FileHeader header{};
+
+    if (!read_header(in, header) ||
+        header.record_count != JUZ_AMMA_COUNT ||
+        (header.version != FileVersion::Initial &&
+         header.version != FileVersion::AyahWithDisplayText)) {
+        return false;
+    }
+
+    ayahs.resize(JUZ_AMMA_COUNT);
+
+    unsigned previous_surah = JUZ_AMMA_FIRST_SURAH - 1;
+    unsigned previous_ayah = 0;
+
+    for (std::size_t id = 0; id < ayahs.size(); ++id) {
+
+        auto& ayah = ayahs[id];
+
+        // Read the updated 644-byte record
+        if (header.version ==
+            FileVersion::AyahWithDisplayText) {
+
+            if (!read_record(in, ayah))
+                return false;
+
+        } else {
+
+            // Support the original 260-byte record
+            LegacyAyahRecord old{};
+
+            if (!read_record(in, old))
+                return false;
+
+            ayah.global_id = old.global_id;
+            ayah.surah_num = old.surah_num;
+            ayah.ayah_num = old.ayah_num;
+
+            std::memcpy(
+                ayah.text,
+                old.text,
+                sizeof(old.text)
+            );
+
+            std::memcpy(
+                ayah.normalized_text,
+                old.text,
+                sizeof(old.text)
+            );
+        }
+
+        // Verify correct ayah ordering
+        const bool next_ayah =
+            ayah.surah_num == previous_surah &&
+            ayah.ayah_num == previous_ayah + 1;
+
+        const bool next_surah =
+            ayah.surah_num == previous_surah + 1 &&
+            ayah.ayah_num == 1;
+
+        // Validate the ayah record
+        if (ayah.global_id != id ||
+            ayah.surah_num < JUZ_AMMA_FIRST_SURAH ||
+            ayah.surah_num > JUZ_AMMA_LAST_SURAH ||
+            (!next_ayah && !next_surah) ||
+            ayah.text[0] == '\0' ||
+            ayah.normalized_text[0] == '\0' ||
+            !std::memchr(
+                ayah.text,
+                '\0',
+                sizeof(ayah.text)
+            ) ||
+            !std::memchr(
+                ayah.normalized_text,
+                '\0',
+                sizeof(ayah.normalized_text)
+            )) {
+            return false;
+        }
+
+        previous_surah = ayah.surah_num;
+        previous_ayah = ayah.ayah_num;
+    }
+
+    return previous_surah == JUZ_AMMA_LAST_SURAH &&
+           previous_ayah == LAST_SURAH_AYAH_COUNT &&
+           in.peek() == std::char_traits<char>::eof();
 }
 
-bool BinaryStorage::load_ayahs(std::vector<AyahRecord>& ayahs) {
-    std::ifstream in(dir_ + "/ayahs.bin", std::ios::binary);
-    if (!in) return false;
 
-    FileHeader hdr{};
-    if (!read_data(in, hdr) || std::strncmp(hdr.magic, "HFZH", 4) != 0) return false;
+// Load existing students from users.bin
 
-    ayahs.resize(hdr.record_count);
-    for (uint64_t i = 0; i < hdr.record_count; ++i) {
-        if (!read_data(in, ayahs[i])) return false;
+bool BinaryStorage::load_users(
+    std::vector<UserDiskRecord>& users
+) {
+    std::ifstream in(
+        dir_ / "users.bin",
+        std::ios::binary
+    );
+
+    FileHeader header{};
+
+    if (!read_header(in, header) ||
+        header.version != FileVersion::Initial ||
+        header.record_count > MAX_USERS) {
+        return false;
     }
+
+    users.resize(header.record_count);
+
+    for (std::size_t id = 0; id < users.size(); ++id) {
+
+        auto& user = users[id];
+
+        // Validate student information
+        if (!read_record(in, user) ||
+            user.header.student_id != id ||
+            user.header.username[0] == '\0' ||
+            !std::memchr(
+                user.header.username,
+                '\0',
+                sizeof(user.header.username)
+            ) ||
+            user.header.password_scheme >
+                PasswordScheme::Pbkdf2Sha256) {
+            return false;
+        }
+
+        // Validate all 564 progress entries
+        for (const auto& progress : user.progress) {
+
+            if (progress.status > STATUS_FORGOTTEN)
+                return false;
+        }
+    }
+
     return true;
 }
 
-bool BinaryStorage::load_users(std::vector<UserDiskRecord>& users) {
-    std::ifstream in(dir_ + "/users.bin", std::ios::binary);
-    if (!in) return false;
 
-    FileHeader hdr{};
-    if (!read_data(in, hdr)) return false;
+// Append a newly registered student
 
-    users.resize(hdr.record_count);
-    for (uint64_t i = 0; i < hdr.record_count; ++i) {
-        if (!read_data(in, users[i])) return false;
+bool BinaryStorage::append_user(
+    const UserDiskRecord& user
+) {
+    std::fstream out(
+        dir_ / "users.bin",
+        READ_WRITE
+    );
+
+    FileHeader header{};
+
+    if (!read_header(out, header) ||
+        header.version != FileVersion::Initial ||
+        header.record_count != user.header.student_id ||
+        header.record_count >= MAX_USERS) {
+        return false;
     }
-    return true;
+
+    // Move directly to the new student's record position
+    out.seekp(
+        record_offset<UserDiskRecord>(header.record_count)
+    );
+
+    // Write the student before increasing the record count
+    return write_record(out, user) &&
+           bool(out.flush()) &&
+           write_count(out, header.record_count + 1);
 }
 
-bool BinaryStorage::append_user(const UserDiskRecord& user) {
-    std::fstream fs(dir_ + "/users.bin", std::ios::binary | std::ios::in | std::ios::out);
-    if (!fs) return false;
 
-    FileHeader hdr{};
-    read_data(fs, hdr);
+// Save a memorization event
 
-    long long offset = sizeof(FileHeader) + hdr.record_count * sizeof(UserDiskRecord);
-    fs.seekp(offset);
-    write_data(fs, user);
+bool BinaryStorage::save_memorization(
+    const UserHeader& header,
+    const AyahProgress& progress,
+    const HistoryRecord& history
+) {
+    const auto path = dir_ / "memorization.pending";
 
-    hdr.record_count += 1;
-    fs.seekp(0);
-    write_data(fs, hdr);
-    fs.flush();
-    return fs.good();
+    if (fs::exists(path))
+        return false;
+
+    std::ifstream log(
+        dir_ / "history.log",
+        std::ios::binary
+    );
+
+    FileHeader log_header{};
+
+    if (!read_header(log, log_header) ||
+        log_header.version != FileVersion::Initial) {
+        return false;
+    }
+
+    log.close();
+
+    const auto temp = dir_ / "memorization.tmp";
+
+    const PendingMemorization pending{
+        header,
+        progress,
+        history,
+        log_header.record_count
+    };
+
+    std::ofstream out(temp, std::ios::binary);
+
+    const FileHeader pending_header =
+        make_data_header(SINGLE_RECORD);
+
+    if (!write_record(out, pending_header) ||
+        !write_record(out, pending)) {
+        return false;
+    }
+
+    out.close();
+
+    if (!out)
+        return false;
+
+    fs::rename(temp, path);
+
+    // Apply the changes and remove the recovery file
+    return apply_memorization(pending) &&
+           fs::remove(path);
 }
 
-bool BinaryStorage::update_user_progress(uint32_t student_id, uint16_t ayah_id,
-                                         const UserHeader& header, const AyahProgress& prog) {
-    std::fstream fs(dir_ + "/users.bin", std::ios::binary | std::ios::in | std::ios::out);
-    if (!fs) return false;
 
-    long long user_start = sizeof(FileHeader) + student_id * sizeof(UserDiskRecord);
-    fs.seekp(user_start);
-    write_data(fs, header);
+// Recover an interrupted memorization operation
 
-    long long prog_start = user_start + sizeof(UserHeader) + ayah_id * sizeof(AyahProgress);
-    fs.seekp(prog_start);
-    write_data(fs, prog);
-    fs.flush();
-    return fs.good();
+bool BinaryStorage::recover_memorization() {
+    const auto path = dir_ / "memorization.pending";
+
+    if (!fs::exists(path))
+        return true;
+
+    std::ifstream in(path, std::ios::binary);
+
+    FileHeader header{};
+    PendingMemorization pending{};
+
+    if (!read_header(in, header) ||
+        header.version != FileVersion::Initial ||
+        header.record_count != SINGLE_RECORD ||
+        !read_record(in, pending)) {
+        return false;
+    }
+
+    in.close();
+
+    return apply_memorization(pending) &&
+           fs::remove(path);
 }
 
-bool BinaryStorage::append_history(const HistoryRecord& rec) {
-    std::fstream fs(dir_ + "/history.log", std::ios::binary | std::ios::in | std::ios::out);
-    if (!fs) return false;
 
-    FileHeader hdr{};
-    read_data(fs, hdr);
+// Apply memorization changes to users.bin and history.log
 
-    long long offset = sizeof(FileHeader) + hdr.record_count * sizeof(HistoryRecord);
-    fs.seekp(offset);
-    write_data(fs, rec);
+bool BinaryStorage::apply_memorization(
+    const PendingMemorization& pending
+) {
+    const auto& event = pending.history;
 
-    hdr.record_count += 1;
-    fs.seekp(0);
-    write_data(fs, hdr);
-    fs.flush();
-    return fs.good();
+    // Validate the pending operation
+    if (event.student_id != pending.header.student_id ||
+        event.ayah_id >= JUZ_AMMA_COUNT ||
+        event.event_type != EVENT_MEMORIZE ||
+        pending.progress.status != STATUS_MEMORIZED) {
+        return false;
+    }
+
+    std::fstream users(
+        dir_ / "users.bin",
+        READ_WRITE
+    );
+
+    std::fstream history(
+        dir_ / "history.log",
+        READ_WRITE
+    );
+
+    FileHeader users_header{};
+    FileHeader history_header{};
+
+    // Validate both binary files
+    if (!read_header(users, users_header) ||
+        !read_header(history, history_header) ||
+        users_header.version != FileVersion::Initial ||
+        history_header.version != FileVersion::Initial ||
+        users_header.record_count > MAX_USERS ||
+        event.student_id >= users_header.record_count ||
+        !has_records(
+            users,
+            record_offset<UserDiskRecord>(
+                users_header.record_count
+            )
+        ) ||
+        history_header.record_count < pending.history_index ||
+        history_header.record_count - pending.history_index > 1) {
+        return false;
+    }
+
+    // Calculate the student's record offset
+    const auto user_offset =
+        record_offset<UserDiskRecord>(event.student_id);
+
+    // Update the student header (including points)
+    users.seekp(user_offset);
+
+    if (!write_record(users, pending.header))
+        return false;
+
+    // Move directly to the required ayah progress entry
+    users.seekp(
+        user_offset +
+        sizeof(UserHeader) +
+        event.ayah_id * sizeof(AyahProgress)
+    );
+
+    // Update only the required 8-byte progress entry
+    if (!write_record(users, pending.progress) ||
+        !users.flush()) {
+        return false;
+    }
+
+    // Prevent duplicate history events during recovery
+    if (history_header.record_count > pending.history_index)
+        return true;
+
+    // Append the history event
+    history.seekp(
+        record_offset<HistoryRecord>(pending.history_index)
+    );
+
+    return write_record(history, event) &&
+           bool(history.flush()) &&
+           write_count(
+               history,
+               history_header.record_count + 1
+           );
 }

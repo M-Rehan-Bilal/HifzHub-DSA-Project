@@ -4,6 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="hifzhub-api" content="">
     <title>HifzHub - Quran Memorization</title>
     <link rel="stylesheet" href="style.css">
 </head>
@@ -14,19 +15,14 @@
 
         <div class="auth-card">
 
-            <div class="logo">H</div>
-
             <h1>HifzHub</h1>
-            <p class="subtitle">Your personal Quran memorization companion</p>
 
             <div class="auth-tabs">
-                <button id="login-tab" class="tab active"
-                        onclick="showAuthForm('login')">
+                <button id="login-tab" class="tab active" type="button" aria-pressed="true">
                     Login
                 </button>
 
-                <button id="signup-tab" class="tab"
-                        onclick="showAuthForm('signup')">
+                <button id="signup-tab" class="tab" type="button" aria-pressed="false">
                     Sign Up
                 </button>
             </div>
@@ -39,13 +35,15 @@
                     id="username"
                     placeholder="Enter username"
                     required
-                    maxlength="24"
+                    maxlength="23"
+                    autocomplete="username"
                 >
 
                 <label for="password">Password</label>
                 <input
                     type="password"
                     id="password"
+                    autocomplete="current-password"
                     placeholder="Enter password"
                     required
                 >
@@ -68,7 +66,6 @@
         <header class="navbar">
 
             <div class="brand">
-                <span class="brand-icon">H</span>
                 <span>HifzHub</span>
             </div>
 
@@ -87,7 +84,6 @@
             <div class="page-heading">
                 <div>
                     <h1>My Memorization</h1>
-                    <p>Keep your Quran memorization journey on track.</p>
                 </div>
             </div>
 
@@ -97,17 +93,17 @@
 
                 <div class="stat-card">
                     <span class="stat-label">Memorized</span>
-                    <h2 id="memorized-count">0</h2>
+                    <h2 id="memorized-count">–</h2>
                 </div>
 
                 <div class="stat-card">
                     <span class="stat-label">Forgotten</span>
-                    <h2 id="forgotten-count">0</h2>
+                    <h2 id="forgotten-count">–</h2>
                 </div>
 
                 <div class="stat-card">
                     <span class="stat-label">Not Memorized</span>
-                    <h2 id="not-memorized-count">0</h2>
+                    <h2 id="not-memorized-count">–</h2>
                 </div>
 
             </div>
@@ -118,12 +114,11 @@
 
                 <div class="section-heading">
                     <h2>Juz Amma</h2>
-                    <p>Select a Surah to browse its ayat.</p>
                 </div>
 
-                <div class="surah-controls">
+                <form id="surah-form" class="surah-controls">
 
-                    <select id="surah-select">
+                    <select id="surah-select" aria-label="Surah" required>
                         <option value="">Select a Surah</option>
                         <option value="78">An-Naba</option>
                         <option value="79">An-Nazi'at</option>
@@ -164,40 +159,24 @@
                         <option value="114">An-Nas</option>
                     </select>
 
-                    <button id="load-surah-btn" class="primary-btn">
+                    <button id="load-surah-btn" class="primary-btn" type="submit">
                         Load Surah
                     </button>
 
-                </div>
-
-            </section>
-
-
-            <!-- AYAH LIST -->
-            <section class="content-card">
-
-                <div class="section-heading">
-                    <h2 id="surah-heading">Ayat</h2>
-                    <p>Mark each ayah when you have memorized it.</p>
-                </div>
-
-                <div id="ayah-container">
-
-                    <p class="empty-message">
-                        Select a Surah to see its ayat.
-                    </p>
-
-                </div>
+                </form>
 
             </section>
 
             <p id="dashboard-message" class="message" role="status"></p>
 
+            <section id="ayah-list" class="content-card hidden">
+                <div class="section-heading">
+                    <h2 id="surah-heading" tabindex="-1">Ayat</h2>
+                </div>
+                <div id="ayah-container"></div>
+            </section>
         </main>
-
     </section>
-
-    <script src="app.js"></script>
-
+    <script src="app.js" defer></script>
 </body>
 </html>
