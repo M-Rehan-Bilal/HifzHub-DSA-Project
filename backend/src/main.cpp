@@ -1,10 +1,13 @@
 #include "auth.hpp"
+#include "json.hpp"
+#include "revision.hpp"
 #include "server_state.hpp"
 #include "httplib.h"
 
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
+#include <initializer_list>
 #include <iostream>
 #include <optional>
 #include <thread>
@@ -81,6 +84,41 @@ std::string ayah_json(const AyahRecord& ayah, const AyahProgress* progress) {
                 ",\"due_minutes\":" + std::to_string(progress->due_minutes);
     }
     return body + "}";
+}
+
+// Builds a flat JSON object from key/value pairs.
+std::string json_object(std::initializer_list<std::pair<const char*, uint64_t>> fields) {
+    std::string out = "{";
+    for (const auto& [key, value] : fields) {
+        if (out.size() > 1) out += ',';
+        out += json::quote(key) + ":" + std::to_string(value);
+    }
+    return out + "}";
+}
+
+// Reads the admin form. Every field must be present and in range.
+bool read_settings(const Request& req, SystemConfig& c) {
+    bool valid = true;
+    auto number = [&](const std::string& name, int low, int high) -> uint32_t {
+        const int value = parse_number(req.get_param_value(name));
+        if (value < low || value > high) {
+            valid = false;
+            return 0;
+        }
+        return static_cast<uint32_t>(value);
+    };
+
+    c.max_submissions_per_window = number("max_submissions_per_window", 1, 10000);
+    c.window_duration_seconds = number("window_duration_seconds", 1, 86400);
+    c.points_per_new_ayah = number("points_per_new_ayah", 0, 10000);
+    c.points_per_revision = number("points_per_revision", 0, 10000);
+    c.weak_ayah_priority_boost = number("weak_ayah_priority_boost", 0, 1440);
+    for (std::size_t i = 0; i < REVISION_STEP_COUNT; ++i) {
+        c.revision_intervals_days[i] = number("interval_" + std::to_string(i + 1), 0, 3650);
+    }
+    c.allow_registrations = static_cast<ConfigFlag>(number("allow_registrations", 0, 1));
+    c.system_lock_mode = static_cast<ConfigFlag>(number("system_lock_mode", 0, 1));
+    return valid;
 }
 
 void account_routes(httplib::Server& server, ServerState& state) {
@@ -231,11 +269,142 @@ void memorization_routes(httplib::Server& server, ServerState& state) {
     });
 }
 
+void revision_routes(httplib::Server& server, ServerState& state) {
+    server.Get("/revisions/next", [&](const Request& req, Response& res) {
+        // Only in-memory state changes here (stale-entry cleanup and the open quiz),
+        // so this is answered directly and nothing is queued for disk.
+        std::unique_lock<std::shared_mutex> lock(state.mutex);
+        const auto id = student_id(state, req);
+        if (!id) return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+
+        auto& user = state.users[*id];
+        auto& runtime = state.runtime[*id];
+        discard_stale(user, runtime.revisions);
+
+        if (runtime.revisions.empty() || runtime.revisions.top().due_minutes > now_minutes()) {
+            runtime.quiz_ayah = -1;
+            runtime.quiz_blank = -1;
+            return send_json(res, StatusCode::OK_200,
+                             "{\"revision\":null,\"message\":\"No revisions due right now.\"}");
+        }
+
+        const uint16_t ayah_id = runtime.revisions.top().ayah_id;
+        const AyahRecord& ayah = state.ayahs[ayah_id];
+        const std::string_view display(ayah.text);
+
+        const std::size_t choices = answerable_positions(display).size();
+        if (choices == 0) return error(res, StatusCode::InternalServerError_500, "Ayah has no words.");
+
+        // The hidden word is chosen here and never sent to the browser.
+        const std::size_t blank = random_index(choices);
+        runtime.quiz_ayah = ayah_id;
+        runtime.quiz_blank = static_cast<int>(blank);
+
+        send_json(res, StatusCode::OK_200,
+                  "{\"revision\":{\"id\":" + std::to_string(ayah_id) +
+                  ",\"surah\":" + std::to_string(ayah.surah_num) +
+                  ",\"ayah_number\":" + std::to_string(ayah.ayah_num) +
+                  ",\"masked_text\":" + json::quote(masked_text(display, blank)) + "}}");
+    });
+
+    server.Post("/revisions/:id/answer", [&](const Request& req, Response& res) {
+        const int id = parse_number(req.path_params.at("id"));
+        if (id < 0 || id >= static_cast<int>(state.ayahs.size())) {
+            return error(res, StatusCode::NotFound_404, "Ayah not found.");
+        }
+
+        MutationRequest mutation(MutationType::Answer);
+        mutation.token = bearer_token(req);
+        mutation.ayah_id = static_cast<uint16_t>(id);
+        mutation.answer = req.get_param_value("answer");   // form-encoded body
+        if (mutation.answer.empty() || mutation.answer.size() > 128) {
+            return error(res, StatusCode::BadRequest_400, "Type the missing word first.");
+        }
+        dispatch(state, mutation, res);
+    });
+
+    server.Post("/undo", [&](const Request& req, Response& res) {
+        MutationRequest mutation(MutationType::Undo);
+        mutation.token = bearer_token(req);
+        dispatch(state, mutation, res);
+    });
+}
+
+void admin_routes(httplib::Server& server, ServerState& state) {
+    server.Get("/admin/config", [&](const Request& req, Response& res) {
+        std::shared_lock<std::shared_mutex> lock(state.mutex);
+        const auto id = student_id(state, req);
+        if (!id) return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+        if (state.users[*id].header.is_admin != UserRole::Admin) {
+            return error(res, StatusCode::Forbidden_403, "Only admins can view settings.");
+        }
+
+        uint64_t memorized = 0;
+        for (const auto& user : state.users) {
+            for (const auto& progress : user.progress) {
+                if (progress.status == STATUS_MEMORIZED) ++memorized;
+            }
+        }
+
+        const auto& c = state.config;
+        const std::string config = json_object({
+            {"max_submissions_per_window", c.max_submissions_per_window},
+            {"window_duration_seconds", c.window_duration_seconds},
+            {"points_per_new_ayah", c.points_per_new_ayah},
+            {"points_per_revision", c.points_per_revision},
+            {"weak_ayah_priority_boost", c.weak_ayah_priority_boost},
+            {"interval_1", c.revision_intervals_days[0]},
+            {"interval_2", c.revision_intervals_days[1]},
+            {"interval_3", c.revision_intervals_days[2]},
+            {"interval_4", c.revision_intervals_days[3]},
+            {"interval_5", c.revision_intervals_days[4]},
+            {"allow_registrations", static_cast<uint64_t>(c.allow_registrations)},
+            {"system_lock_mode", static_cast<uint64_t>(c.system_lock_mode)}
+        });
+
+        // Snapshot count is added in week 15.
+        const std::string stats = json_object({
+            {"students", state.users.size()},
+            {"memorized", memorized},
+            {"revision_queue", memorized},
+            {"snapshots", 0}
+        });
+
+        send_json(res, StatusCode::OK_200, "{\"config\":" + config + ",\"stats\":" + stats + "}");
+    });
+
+    server.Put("/admin/config", [&](const Request& req, Response& res) {
+        SystemConfig next{};
+        if (!read_settings(req, next)) {
+            return error(res, StatusCode::BadRequest_400,
+                         "Every setting must be a whole number in its allowed range.");
+        }
+
+        MutationRequest mutation(MutationType::UpdateConfig);
+        mutation.token = bearer_token(req);
+        mutation.config = next;
+        dispatch(state, mutation, res);
+    });
+}
+
 bool load_state(ServerState& state) {
     if (!state.storage.init(state.config, state.ayahs, state.users)) return false;
+
     for (const auto& user : state.users) {
         const uint32_t id = user.header.student_id;
         if (!state.usernames.emplace(user.header.username, id).second) return false;
+    }
+
+    // Rebuild each student's revision heap from the saved progress.
+    state.runtime.resize(state.users.size());
+    for (std::size_t id = 0; id < state.users.size(); ++id) {
+        for (std::size_t ayah = 0; ayah < JUZ_AMMA_COUNT; ++ayah) {
+            const AyahProgress& progress = state.users[id].progress[ayah];
+            if (progress.status == STATUS_MEMORIZED) {
+                state.runtime[id].revisions.push(
+                    RevisionEntry{progress.due_minutes, static_cast<uint16_t>(ayah)});
+            }
+        }
     }
     return true;
 }
@@ -271,13 +440,15 @@ int main(int argc, char* argv[]) {
         if (origin && *origin) {
             server.set_default_headers({
                 {"Access-Control-Allow-Origin", origin},
-                {"Access-Control-Allow-Methods", "GET, POST, OPTIONS"},
+                {"Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS"},
                 {"Access-Control-Allow-Headers", "Content-Type, Authorization"}
             });
             server.Options(".*", [](const Request&, Response& res) { res.status = StatusCode::NoContent_204; });
         }
         account_routes(server, state);
         memorization_routes(server, state);
+        revision_routes(server, state);
+        admin_routes(server, state);
 
         const char* host = std::getenv("HIFZHUB_BIND_HOST");
         if (!host || !*host) host = "127.0.0.1";

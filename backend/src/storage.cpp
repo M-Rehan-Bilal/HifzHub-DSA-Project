@@ -114,7 +114,7 @@ bool write_count(std::ostream& out, uint64_t count) {
 
 #pragma pack(push, 1)
 
-struct BinaryStorage::PendingMemorization {
+struct BinaryStorage::PendingProgress {
     UserHeader header;
     AyahProgress progress;
     HistoryRecord history;
@@ -161,7 +161,7 @@ bool BinaryStorage::init(
 
     history.close();
 
-    return recover_memorization() &&
+    return recover_progress() &&
            load_users(users);
 }
 
@@ -204,6 +204,28 @@ bool BinaryStorage::load_config(SystemConfig& config) {
            config.max_submissions_per_window <= UINT16_MAX &&
            config.allow_registrations <= ConfigFlag::Enabled &&
            config.system_lock_mode <= ConfigFlag::Enabled;
+}
+
+
+// Save system configuration (atomic: temp file, then rename)
+
+bool BinaryStorage::save_config(const SystemConfig& config) {
+    const auto temp = dir_ / "config.tmp";
+
+    std::ofstream out(temp, std::ios::binary);
+
+    if (!write_record(out, make_data_header(SINGLE_RECORD)) ||
+        !write_record(out, config)) {
+        return false;
+    }
+
+    out.close();
+
+    if (!out)
+        return false;
+
+    fs::rename(temp, dir_ / "config.bin");
+    return true;
 }
 
 
@@ -386,9 +408,9 @@ bool BinaryStorage::append_user(
 }
 
 
-// Save a memorization event
+// Save a progress change (memorize, quiz answer, or undo)
 
-bool BinaryStorage::save_memorization(
+bool BinaryStorage::save_progress(
     const UserHeader& header,
     const AyahProgress& progress,
     const HistoryRecord& history
@@ -414,7 +436,7 @@ bool BinaryStorage::save_memorization(
 
     const auto temp = dir_ / "memorization.tmp";
 
-    const PendingMemorization pending{
+    const PendingProgress pending{
         header,
         progress,
         history,
@@ -439,14 +461,14 @@ bool BinaryStorage::save_memorization(
     fs::rename(temp, path);
 
     // Apply the changes and remove the recovery file
-    return apply_memorization(pending) &&
+    return apply_progress(pending) &&
            fs::remove(path);
 }
 
 
-// Recover an interrupted memorization operation
+// Recover an interrupted progress change
 
-bool BinaryStorage::recover_memorization() {
+bool BinaryStorage::recover_progress() {
     const auto path = dir_ / "memorization.pending";
 
     if (!fs::exists(path))
@@ -455,7 +477,7 @@ bool BinaryStorage::recover_memorization() {
     std::ifstream in(path, std::ios::binary);
 
     FileHeader header{};
-    PendingMemorization pending{};
+    PendingProgress pending{};
 
     if (!read_header(in, header) ||
         header.version != FileVersion::Initial ||
@@ -466,23 +488,29 @@ bool BinaryStorage::recover_memorization() {
 
     in.close();
 
-    return apply_memorization(pending) &&
+    return apply_progress(pending) &&
            fs::remove(path);
 }
 
 
-// Apply memorization changes to users.bin and history.log
+// Apply progress changes to users.bin and history.log
 
-bool BinaryStorage::apply_memorization(
-    const PendingMemorization& pending
+bool BinaryStorage::apply_progress(
+    const PendingProgress& pending
 ) {
     const auto& event = pending.history;
+
+    const bool known_event =
+        event.event_type == EVENT_MEMORIZE ||
+        event.event_type == EVENT_QUIZ_PASS ||
+        event.event_type == EVENT_QUIZ_FAIL ||
+        event.event_type == EVENT_UNDO;
 
     // Validate the pending operation
     if (event.student_id != pending.header.student_id ||
         event.ayah_id >= JUZ_AMMA_COUNT ||
-        event.event_type != EVENT_MEMORIZE ||
-        pending.progress.status != STATUS_MEMORIZED) {
+        !known_event ||
+        pending.progress.status > STATUS_FORGOTTEN) {
         return false;
     }
 
@@ -521,7 +549,7 @@ bool BinaryStorage::apply_memorization(
     const auto user_offset =
         record_offset<UserDiskRecord>(event.student_id);
 
-    // Update the student header (including points)
+    // Update the student header (including points and quiz allowance)
     users.seekp(user_offset);
 
     if (!write_record(users, pending.header))
