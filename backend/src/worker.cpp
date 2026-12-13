@@ -37,9 +37,8 @@ void signup(ServerState& state, MutationRequest& request) {
     UserDiskRecord user{};
     user.header.student_id = id;
     std::memcpy(user.header.username, request.username.data(), request.username.size());
-    user.header.password_hash = request.password_hash;
-    user.header.password_salt = request.password_salt;
-    user.header.password_scheme = PasswordScheme::Pbkdf2Sha256;
+    std::memcpy(user.header.password_hash, request.password_hash, sizeof(user.header.password_hash));
+    std::memcpy(user.header.password_salt, request.password_salt, sizeof(user.header.password_salt));
     user.header.submissions_left = static_cast<uint16_t>(state.config.max_submissions_per_window);
     user.header.is_admin = state.users.empty() ? UserRole::Admin : UserRole::Student;
     user.header.window_start = static_cast<uint64_t>(std::time(nullptr));

@@ -339,8 +339,7 @@ bool BinaryStorage::load_users(
                 '\0',
                 sizeof(user.header.username)
             ) ||
-            user.header.password_scheme >
-                PasswordScheme::Pbkdf2Sha256) {
+            user.header.is_admin > UserRole::Admin) {
             return false;
         }
 

@@ -11,6 +11,8 @@ constexpr std::size_t DISPLAY_TEXT_BYTES = 384;
 constexpr std::size_t NORMALIZED_TEXT_BYTES = 256;
 constexpr std::size_t MAX_USERNAME_LEN = 24;
 constexpr std::size_t MAX_USERS = 256;
+constexpr std::size_t PASSWORD_HASH_BYTES = 32;
+constexpr std::size_t PASSWORD_SALT_BYTES = 16;
 
 enum AyahStatus : uint8_t {
     STATUS_NOT_MEMORIZED = 0,
@@ -31,7 +33,6 @@ enum EventType : uint8_t {
 
 enum class RevisionResult : uint8_t { None = 0, Pass = 1, Fail = 2 };
 enum class HistoryResult : uint8_t { Failure = 0, Success = 1 };
-enum class PasswordScheme : uint8_t { LegacyFnv1a = 0, Pbkdf2Sha256 = 1 };
 enum class UserRole : uint8_t { Student = 0, Admin = 1 };
 enum class ConfigFlag : uint8_t { Disabled = 0, Enabled = 1 };
 enum class FileVersion : uint32_t { Initial = 1, AyahWithDisplayText = 2 };
@@ -62,13 +63,12 @@ struct AyahProgress {
 struct UserHeader {
     uint32_t student_id;
     char username[MAX_USERNAME_LEN];
-    uint64_t password_hash;
-    uint64_t password_salt;
+    uint8_t password_hash[PASSWORD_HASH_BYTES];
+    uint8_t password_salt[PASSWORD_SALT_BYTES];
     uint32_t points;
     uint16_t submissions_left;
     UserRole is_admin;
-    PasswordScheme password_scheme;
-    uint8_t reserved[4];
+    uint8_t reserved[5];
     uint64_t window_start;
 };
 
@@ -117,8 +117,8 @@ struct SystemConfig {
 static_assert(sizeof(FileHeader) == 16);
 static_assert(sizeof(AyahRecord) == 644);
 static_assert(sizeof(AyahProgress) == 8);
-static_assert(sizeof(UserHeader) == 64);
-static_assert(sizeof(UserDiskRecord) == 4576);
+static_assert(sizeof(UserHeader) == 96);
+static_assert(sizeof(UserDiskRecord) == 96 + JUZ_AMMA_COUNT * 8);
 static_assert(sizeof(HistoryRecord) == 24);
 static_assert(sizeof(HistoryIndexRecord) == 16);
 static_assert(sizeof(SnapshotIndexRecord) == 28);

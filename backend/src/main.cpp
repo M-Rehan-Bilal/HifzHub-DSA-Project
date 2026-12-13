@@ -99,8 +99,17 @@ void account_routes(httplib::Server& server, ServerState& state) {
     server.Post("/signup", [&](const Request& req, Response& res) {
         MutationRequest mutation(MutationType::Signup);
         std::string password;
-        if (!credentials(req, mutation.username, password)) {
-            return error(res, StatusCode::BadRequest_400, "Enter a valid username and password.");
+        if (!credentials(req, mutation.username, password) || !auth::valid_password(password)) {
+            return error(res, StatusCode::BadRequest_400,
+                         "Username must be 1 to 23 bytes and password 8 to 128 bytes.");
+        }
+
+        // Check the registration flag before the slow PBKDF2 hash.
+        {
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            if (state.config.allow_registrations == ConfigFlag::Disabled) {
+                return error(res, StatusCode::Forbidden_403, "Registrations are currently closed.");
+            }
         }
 
         mutation.token = auth::make_token();
@@ -128,8 +137,7 @@ void account_routes(httplib::Server& server, ServerState& state) {
             id = found->second;
             account = state.users[id].header;
         }
-        if (!auth::verify_password(password, account.password_salt,
-                                   account.password_hash, account.password_scheme)) {
+        if (!auth::verify_password(password, account.password_salt, account.password_hash)) {
             return error(res, StatusCode::Unauthorized_401, "Invalid username or password.");
         }
 

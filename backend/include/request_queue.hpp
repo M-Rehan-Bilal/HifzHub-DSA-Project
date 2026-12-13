@@ -14,8 +14,8 @@ struct MutationRequest {
 
     MutationType type;
     std::string username;
-    uint64_t password_hash = 0;
-    uint64_t password_salt = 0;
+    uint8_t password_hash[PASSWORD_HASH_BYTES]{};
+    uint8_t password_salt[PASSWORD_SALT_BYTES]{};
     std::string token;
     uint16_t ayah_id = 0;
 
