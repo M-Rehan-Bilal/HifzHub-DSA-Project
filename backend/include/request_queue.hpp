@@ -2,22 +2,26 @@
 
 #include "models.hpp"
 #include "httplib.h"
+
 #include <condition_variable>
+#include <cstddef>
 #include <mutex>
 #include <queue>
 #include <string>
 
-enum class MutationType { Signup, Memorize, Logout };
+enum class MutationType { Signup, Memorize, Logout, Answer, Undo, UpdateConfig };
 
 struct MutationRequest {
     explicit MutationRequest(MutationType type) : type(type) {}
 
     MutationType type;
     std::string username;
-    uint64_t password_hash = 0;
-    uint64_t password_salt = 0;
+    uint8_t password_hash[PASSWORD_HASH_BYTES]{};
+    uint8_t password_salt[PASSWORD_SALT_BYTES]{};
     std::string token;
     uint16_t ayah_id = 0;
+    std::string answer;   // typed word, for Answer
+    SystemConfig config;  // new settings, for UpdateConfig
 
     httplib::StatusCode status = httplib::StatusCode::InternalServerError_500;
     std::string response;

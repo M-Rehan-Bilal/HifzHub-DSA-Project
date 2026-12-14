@@ -1,25 +1,53 @@
 #include "server_state.hpp"
+#include "json.hpp"
+#include "revision.hpp"
 
 #include <algorithm>
 #include <cstring>
-#include <ctime>
 #include <iostream>
+#include <optional>
 
 namespace {
 using httplib::StatusCode;
 
-constexpr uint64_t SECONDS_PER_MINUTE = 60;
-constexpr int64_t MINUTES_PER_DAY = 1440;
-constexpr int64_t MIN_REVISION_DELAY_MINUTES = 60;
-
-void error(MutationRequest& request, StatusCode status, const char* message) {
+void error(MutationRequest& request, StatusCode status, const std::string& message) {
     request.status = status;
-    request.response = std::string("{\"error\":\"") + message + "\"}";
+    request.response = "{\"error\":" + json::quote(message) + "}";
+}
+
+void ok(MutationRequest& request, const std::string& body) {
+    request.status = StatusCode::OK_200;
+    request.response = body;
 }
 
 void storage_error(ServerState& state, MutationRequest& request) {
     state.storage_failed = true;
-    error(request, StatusCode::InternalServerError_500, "Could not finish saving. Restart the server to recover storage.");
+    error(request, StatusCode::InternalServerError_500,
+          "Could not finish saving. Restart the server to recover storage.");
+}
+
+// The student who owns this token, if signed in.
+std::optional<uint32_t> session_student(const ServerState& state, const std::string& token) {
+    const auto it = state.sessions.find(token);
+    if (it == state.sessions.end()) return std::nullopt;
+    return it->second;
+}
+
+// Adds points, capped at the maximum a uint32 can hold.
+uint32_t add_points(uint32_t points, uint32_t amount) {
+    return static_cast<uint32_t>(std::min<uint64_t>(uint64_t(points) + amount, UINT32_MAX));
+}
+
+// Writes one ayah change and its history event to disk, then updates memory.
+bool commit_progress(ServerState& state, uint32_t id, uint16_t ayah_id,
+                     const UserHeader& header, const AyahProgress& progress,
+                     const HistoryRecord& event) {
+    if (!state.storage.save_progress(header, progress, event)) return false;
+
+    auto& user = state.users[id];
+    user.header = header;
+    user.progress[ayah_id] = progress;
+    return true;
 }
 
 void signup(ServerState& state, MutationRequest& request) {
@@ -37,12 +65,11 @@ void signup(ServerState& state, MutationRequest& request) {
     UserDiskRecord user{};
     user.header.student_id = id;
     std::memcpy(user.header.username, request.username.data(), request.username.size());
-    user.header.password_hash = request.password_hash;
-    user.header.password_salt = request.password_salt;
-    user.header.password_scheme = PasswordScheme::Pbkdf2Sha256;
+    std::memcpy(user.header.password_hash, request.password_hash, sizeof(user.header.password_hash));
+    std::memcpy(user.header.password_salt, request.password_salt, sizeof(user.header.password_salt));
     user.header.submissions_left = static_cast<uint16_t>(state.config.max_submissions_per_window);
     user.header.is_admin = state.users.empty() ? UserRole::Admin : UserRole::Student;
-    user.header.window_start = static_cast<uint64_t>(std::time(nullptr));
+    user.header.window_start = now_seconds();
 
     if (state.sessions.count(request.token)) {
         return error(request, StatusCode::ServiceUnavailable_503, "Please try signing up again.");
@@ -52,6 +79,7 @@ void signup(ServerState& state, MutationRequest& request) {
     }
 
     state.users.push_back(user);
+    state.runtime.emplace_back();
     state.usernames.emplace(request.username, id);
     state.sessions.emplace(request.token, id);
     request.status = StatusCode::Created_201;
@@ -60,49 +88,172 @@ void signup(ServerState& state, MutationRequest& request) {
 }
 
 void memorize(ServerState& state, MutationRequest& request) {
-    const auto session = state.sessions.find(request.token);
-    if (session == state.sessions.end()) {
-        return error(request, StatusCode::Unauthorized_401, "Sign in to continue.");
-    }
+    const auto id = session_student(state, request.token);
+    if (!id) return error(request, StatusCode::Unauthorized_401, "Sign in to continue.");
 
-    const auto id = session->second;
-    auto& user = state.users[id];
+    auto& user = state.users[*id];
+    auto& runtime = state.runtime[*id];
     const uint16_t ayah_id = request.ayah_id;
-    auto progress = user.progress[ayah_id];
-    if (progress.status == STATUS_MEMORIZED) {
+    const AyahProgress before = user.progress[ayah_id];
+    if (before.status == STATUS_MEMORIZED) {
         return error(request, StatusCode::BadRequest_400, "Ayah is already memorized.");
     }
 
+    const uint64_t now = now_seconds();
+    const uint32_t interval_days = state.config.revision_intervals_days[0];
+    const uint32_t points_before = user.header.points;
+
     UserHeader header = user.header;
-    if (progress.status == STATUS_NOT_MEMORIZED) {
-        const uint64_t points = uint64_t(header.points) + state.config.points_per_new_ayah;
-        header.points = static_cast<uint32_t>(std::min<uint64_t>(points, UINT32_MAX));
+    if (before.status == STATUS_NOT_MEMORIZED) {
+        header.points = add_points(header.points, state.config.points_per_new_ayah);
     }
 
-    const auto now_seconds = static_cast<uint64_t>(std::time(nullptr));
-    const uint32_t interval_days = state.config.revision_intervals_days[0];
-    const int64_t base_minutes = int64_t(interval_days) * MINUTES_PER_DAY;
-    const int64_t penalty = int64_t(progress.fail_count) * state.config.weak_ayah_priority_boost;
-    const auto delay = static_cast<uint64_t>(
-        std::max(MIN_REVISION_DELAY_MINUTES, base_minutes - penalty));
+    AyahProgress after = before;
+    after.status = STATUS_MEMORIZED;
+    after.streak = 0;
+    after.due_minutes = schedule_due(now, interval_days, before.fail_count,
+                                     state.config.weak_ayah_priority_boost);
 
-    progress.status = STATUS_MEMORIZED;
-    progress.streak = 0;
-    progress.due_minutes = static_cast<uint32_t>(
-        std::min<uint64_t>(now_seconds / SECONDS_PER_MINUTE + delay, UINT32_MAX));
-    const HistoryRecord event{now_seconds, id, ayah_id, EVENT_MEMORIZE,
+    const HistoryRecord event{now, *id, ayah_id, EVENT_MEMORIZE,
                               HistoryResult::Success, interval_days, 0};
 
-    if (!state.storage.save_memorization(header, progress, event)) {
+    if (!commit_progress(state, *id, ayah_id, header, after, event)) {
         return storage_error(state, request);
     }
 
-    user.header = header;
-    user.progress[ayah_id] = progress;
-    request.status = StatusCode::OK_200;
-    request.response = "{\"status\":\"Memorized\",\"due_minutes\":" +
-                       std::to_string(progress.due_minutes) +
-                       ",\"points\":" + std::to_string(header.points) + "}";
+    runtime.revisions.push(RevisionEntry{after.due_minutes, ayah_id});
+    runtime.undo.push(UndoEntry{ayah_id, before, after, points_before});
+
+    ok(request, "{\"status\":\"Memorized\",\"due_minutes\":" +
+                std::to_string(after.due_minutes) +
+                ",\"points\":" + std::to_string(header.points) + "}");
+}
+
+void answer(ServerState& state, MutationRequest& request) {
+    const auto id = session_student(state, request.token);
+    if (!id) return error(request, StatusCode::Unauthorized_401, "Sign in to continue.");
+
+    auto& user = state.users[*id];
+    auto& runtime = state.runtime[*id];
+    const uint16_t ayah_id = request.ayah_id;
+
+    if (runtime.quiz_ayah != static_cast<int>(ayah_id)) {
+        return error(request, StatusCode::Conflict_409, "Load the next revision before answering.");
+    }
+    const AyahProgress before = user.progress[ayah_id];
+    if (before.status != STATUS_MEMORIZED) {
+        return error(request, StatusCode::Conflict_409, "This ayah is no longer due for revision.");
+    }
+
+    const uint64_t now = now_seconds();
+    UserHeader header = user.header;
+
+    // Quiz allowance: a new window restores it.
+    if (now >= header.window_start + state.config.window_duration_seconds) {
+        header.window_start = now;
+        header.submissions_left = static_cast<uint16_t>(state.config.max_submissions_per_window);
+    }
+    if (header.submissions_left == 0) {
+        return error(request, StatusCode::TooManyRequests_429,
+                     "No quiz answers left in this window.");
+    }
+    --header.submissions_left;
+
+    // Check against the normalized copy stored in ayahs.bin.
+    const auto words = split_words(state.ayahs[ayah_id].normalized_text);
+    const std::size_t blank = static_cast<std::size_t>(runtime.quiz_blank);
+    const bool correct = runtime.quiz_blank >= 0 && blank < words.size() &&
+                         normalize_answer(request.answer) == words[blank];
+
+    runtime.quiz_ayah = -1;  // one attempt per quiz
+    runtime.quiz_blank = -1;
+
+    AyahProgress after = before;
+    HistoryRecord event{now, *id, ayah_id, EVENT_QUIZ_FAIL, HistoryResult::Failure, 0, 0};
+    std::string message;
+
+    if (correct) {
+        if (after.streak < UINT8_MAX) ++after.streak;
+        after.last_result = RevisionResult::Pass;
+        header.points = add_points(header.points, state.config.points_per_revision);
+
+        const uint32_t interval_days = interval_days_for_streak(state.config, after.streak);
+        after.due_minutes = schedule_due(now, interval_days, after.fail_count,
+                                         state.config.weak_ayah_priority_boost);
+
+        event = HistoryRecord{now, *id, ayah_id, EVENT_QUIZ_PASS,
+                              HistoryResult::Success, interval_days, 0};
+        message = "Correct. Next revision in " + std::to_string(interval_days) + " days.";
+    } else {
+        // Wrong answer: back to the memorization stage, with the failure counted.
+        after.status = STATUS_FORGOTTEN;
+        after.streak = 0;
+        after.last_result = RevisionResult::Fail;
+        if (after.fail_count < UINT8_MAX) ++after.fail_count;
+        after.due_minutes = 0;
+        message = "Incorrect. This ayah is now Forgotten. Memorize it again.";
+    }
+
+    if (!commit_progress(state, *id, ayah_id, header, after, event)) {
+        return storage_error(state, request);
+    }
+
+    if (correct) {
+        runtime.revisions.push(RevisionEntry{after.due_minutes, ayah_id});
+    }
+
+    ok(request, "{\"correct\":" + std::string(correct ? "true" : "false") +
+                ",\"status\":" + json::quote(correct ? "Memorized" : "Forgotten") +
+                ",\"message\":" + json::quote(message) +
+                ",\"points\":" + std::to_string(header.points) +
+                ",\"submissions_left\":" + std::to_string(header.submissions_left) + "}");
+}
+
+void undo(ServerState& state, MutationRequest& request) {
+    const auto id = session_student(state, request.token);
+    if (!id) return error(request, StatusCode::Unauthorized_401, "Sign in to continue.");
+
+    auto& user = state.users[*id];
+    auto& runtime = state.runtime[*id];
+    if (runtime.undo.empty()) {
+        return error(request, StatusCode::Conflict_409, "Nothing to undo.");
+    }
+
+    const UndoEntry entry = runtime.undo.top();
+    runtime.undo.pop();
+
+    // Only undo if the ayah is still in the state the memorize click left it in.
+    const AyahProgress& current = user.progress[entry.ayah_id];
+    if (current.status != entry.after.status ||
+        current.due_minutes != entry.after.due_minutes) {
+        return error(request, StatusCode::Conflict_409, "That change can no longer be undone.");
+    }
+
+    UserHeader header = user.header;
+    header.points = entry.points_before;
+
+    const HistoryRecord event{now_seconds(), *id, entry.ayah_id, EVENT_UNDO,
+                              HistoryResult::Success, 0, 0};
+
+    if (!commit_progress(state, *id, entry.ayah_id, header, entry.before, event)) {
+        return storage_error(state, request);
+    }
+
+    ok(request, "{\"ayah_id\":" + std::to_string(entry.ayah_id) + "}");
+}
+
+void update_config(ServerState& state, MutationRequest& request) {
+    const auto id = session_student(state, request.token);
+    if (!id) return error(request, StatusCode::Unauthorized_401, "Sign in to continue.");
+    if (state.users[*id].header.is_admin != UserRole::Admin) {
+        return error(request, StatusCode::Forbidden_403, "Only admins can change settings.");
+    }
+
+    if (!state.storage.save_config(request.config)) {
+        return storage_error(state, request);
+    }
+    state.config = request.config;
+    ok(request, "{}");
 }
 
 void handle_mutation(ServerState& state, MutationRequest& request) {
@@ -110,16 +261,23 @@ void handle_mutation(ServerState& state, MutationRequest& request) {
 
     if (request.type == MutationType::Logout) {
         state.sessions.erase(request.token);
-        request.status = StatusCode::OK_200;
-        request.response = "{}";
+        ok(request, "{}");
     } else if (state.storage_failed) {
-        error(request, StatusCode::ServiceUnavailable_503, "Restart the server to recover storage.");
+        error(request, StatusCode::ServiceUnavailable_503,
+              "Restart the server to recover storage.");
+    } else if (request.type == MutationType::UpdateConfig) {
+        // Allowed even in lock mode, so an admin can switch the lock off again.
+        update_config(state, request);
     } else if (state.config.system_lock_mode == ConfigFlag::Enabled) {
         error(request, StatusCode::Locked_423, "System is in read-only maintenance mode.");
-    } else if (request.type == MutationType::Signup) {
-        signup(state, request);
     } else {
-        memorize(state, request);
+        switch (request.type) {
+            case MutationType::Signup:  signup(state, request);  break;
+            case MutationType::Memorize: memorize(state, request); break;
+            case MutationType::Answer:  answer(state, request);  break;
+            case MutationType::Undo:    undo(state, request);    break;
+            default: break;
+        }
     }
 }
 } // namespace

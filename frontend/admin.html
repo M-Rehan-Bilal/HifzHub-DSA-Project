@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="hifzhub-api" content="">
+    <title>HifzHub - Admin</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <header class="navbar">
+        <div class="brand"><span>HifzHub Admin</span></div>
+    </header>
+
+    <main class="dashboard">
+
+        <!-- LOGIN -->
+        <section id="login-panel" class="content-card">
+            <div class="section-heading"><h2>Admin Login</h2></div>
+            <form id="login-form" class="surah-controls">
+                <label for="admin-username">Username</label>
+                <input id="admin-username" type="text" autocomplete="username" required>
+                <label for="admin-password">Password</label>
+                <input id="admin-password" type="password" autocomplete="current-password" required>
+                <button class="primary-btn" type="submit">Login</button>
+            </form>
+            <p id="login-message" class="message" role="status"></p>
+        </section>
+
+        <div id="panel" class="hidden">
+
+            <!-- LIVE VIEW -->
+            <section class="content-card">
+                <div class="section-heading"><h2>Live Status</h2></div>
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <span class="stat-label">Students</span>
+                        <h2 id="stat-students">–</h2>
+                    </div>
+                    <div class="stat-card">
+                        <span class="stat-label">Ayat Memorized</span>
+                        <h2 id="stat-memorized">–</h2>
+                    </div>
+                    <div class="stat-card">
+                        <span class="stat-label">Revision Queue</span>
+                        <h2 id="stat-queue">–</h2>
+                    </div>
+                    <div class="stat-card">
+                        <span class="stat-label">Snapshots Saved</span>
+                        <h2 id="stat-snapshots">–</h2>
+                    </div>
+                </div>
+            </section>
+
+            <!-- CONTROL PANEL -->
+            <section class="content-card">
+                <div class="section-heading">
+                    <h2>Control Panel</h2>
+                    <p>Changes apply to the next request. No restart needed.</p>
+                </div>
+
+                <form id="config-form">
+                    <div class="stats-grid">
+                        <div class="stat-card">
+                            <label class="stat-label" for="max_submissions_per_window">Quiz answers per window</label>
+                            <input id="max_submissions_per_window" name="max_submissions_per_window" type="number" min="1" max="10000" required style="width:100%;padding:8px;margin-top:8px;">
+                        </div>
+                        <div class="stat-card">
+                            <label class="stat-label" for="window_duration_seconds">Window length (seconds)</label>
+                            <input id="window_duration_seconds" name="window_duration_seconds" type="number" min="1" max="86400" required style="width:100%;padding:8px;margin-top:8px;">
+                        </div>
+                        <div class="stat-card">
+                            <label class="stat-label" for="points_per_new_ayah">Points per new ayah</label>
+                            <input id="points_per_new_ayah" name="points_per_new_ayah" type="number" min="0" max="10000" required style="width:100%;padding:8px;margin-top:8px;">
+                        </div>
+                        <div class="stat-card">
+                            <label class="stat-label" for="points_per_revision">Points per correct revision</label>
+                            <input id="points_per_revision" name="points_per_revision" type="number" min="0" max="10000" required style="width:100%;padding:8px;margin-top:8px;">
+                        </div>
+                        <div class="stat-card">
+                            <label class="stat-label" for="weak_ayah_priority_boost">Priority boost per failure (minutes)</label>
+                            <input id="weak_ayah_priority_boost" name="weak_ayah_priority_boost" type="number" min="0" max="1440" required style="width:100%;padding:8px;margin-top:8px;">
+                        </div>
+                        <div class="stat-card">
+                            <label class="stat-label" for="interval_1">Revision 1 interval (days)</label>
+                            <input id="interval_1" name="interval_1" type="number" min="0" max="3650" required style="width:100%;padding:8px;margin-top:8px;">
+                        </div>
+                        <div class="stat-card">
+                            <label class="stat-label" for="interval_2">Revision 2 interval (days)</label>
+                            <input id="interval_2" name="interval_2" type="number" min="0" max="3650" required style="width:100%;padding:8px;margin-top:8px;">
+                        </div>
+                        <div class="stat-card">
+                            <label class="stat-label" for="interval_3">Revision 3 interval (days)</label>
+                            <input id="interval_3" name="interval_3" type="number" min="0" max="3650" required style="width:100%;padding:8px;margin-top:8px;">
+                        </div>
+                        <div class="stat-card">
+                            <label class="stat-label" for="interval_4">Revision 4 interval (days)</label>
+                            <input id="interval_4" name="interval_4" type="number" min="0" max="3650" required style="width:100%;padding:8px;margin-top:8px;">
+                        </div>
+                        <div class="stat-card">
+                            <label class="stat-label" for="interval_5">Revision 5+ interval (days)</label>
+                            <input id="interval_5" name="interval_5" type="number" min="0" max="3650" required style="width:100%;padding:8px;margin-top:8px;">
+                        </div>
+                        <div class="stat-card">
+                            <label class="stat-label" for="allow_registrations">Sign-ups (1 = on, 0 = off)</label>
+                            <input id="allow_registrations" name="allow_registrations" type="number" min="0" max="1" required style="width:100%;padding:8px;margin-top:8px;">
+                        </div>
+                        <div class="stat-card">
+                            <label class="stat-label" for="system_lock_mode">Read-only mode (1 = on, 0 = off)</label>
+                            <input id="system_lock_mode" name="system_lock_mode" type="number" min="0" max="1" required style="width:100%;padding:8px;margin-top:8px;">
+                        </div>
+                    </div>
+                    <button class="primary-btn" type="submit" style="margin-top:20px;">Save Settings</button>
+                </form>
+                <p id="config-message" class="message" role="status"></p>
+            </section>
+        </div>
+    </main>
+
+    <script src="admin.js" defer></script>
+</body>
+</html>
