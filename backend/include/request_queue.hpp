@@ -9,9 +9,18 @@
 #include <queue>
 #include <string>
 
-enum class MutationType { Signup, Memorize, Logout, Answer, Undo, UpdateConfig };
+enum class MutationType
+{
+    Signup,
+    Memorize,
+    Logout,
+    Answer,
+    Undo,
+    UpdateConfig
+};
 
-struct MutationRequest {
+struct MutationRequest
+{
     explicit MutationRequest(MutationType type) : type(type) {}
 
     MutationType type;
@@ -20,8 +29,8 @@ struct MutationRequest {
     uint8_t password_salt[PASSWORD_SALT_BYTES]{};
     std::string token;
     uint16_t ayah_id = 0;
-    std::string answer;   // typed word, for Answer
-    SystemConfig config;  // new settings, for UpdateConfig
+    std::string answer;  // typed word, for Answer
+    SystemConfig config; // new settings, for UpdateConfig
 
     httplib::StatusCode status = httplib::StatusCode::InternalServerError_500;
     std::string response;
@@ -30,30 +39,38 @@ struct MutationRequest {
     std::condition_variable completed;
 };
 
-class RequestQueue {
+class RequestQueue
+{
 public:
-    bool push(MutationRequest& request) {
+    bool push(MutationRequest &request)
+    {
         std::unique_lock<std::mutex> lock(mutex_);
-        space_.wait(lock, [this] { return stopped_ || requests_.size() < capacity_; });
-        if (stopped_) return false;
+        space_.wait(lock, [this]
+                    { return stopped_ || requests_.size() < capacity_; });
+        if (stopped_)
+            return false;
 
         requests_.push(&request);
         ready_.notify_one();
         return true;
     }
 
-    MutationRequest* pop() {
+    MutationRequest *pop()
+    {
         std::unique_lock<std::mutex> lock(mutex_);
-        ready_.wait(lock, [this] { return stopped_ || !requests_.empty(); });
-        if (requests_.empty()) return nullptr;
+        ready_.wait(lock, [this]
+                    { return stopped_ || !requests_.empty(); });
+        if (requests_.empty())
+            return nullptr;
 
-        MutationRequest* request = requests_.front();
+        MutationRequest *request = requests_.front();
         requests_.pop();
         space_.notify_one();
         return request;
     }
 
-    void stop() {
+    void stop()
+    {
         std::lock_guard<std::mutex> lock(mutex_);
         stopped_ = true;
         ready_.notify_all();
@@ -62,7 +79,7 @@ public:
 
 private:
     static constexpr std::size_t capacity_ = 256;
-    std::queue<MutationRequest*> requests_;
+    std::queue<MutationRequest *> requests_;
     std::mutex mutex_;
     std::condition_variable ready_;
     std::condition_variable space_;

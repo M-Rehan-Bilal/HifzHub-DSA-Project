@@ -11,10 +11,12 @@ constexpr std::size_t DISPLAY_TEXT_BYTES = 384;
 constexpr std::size_t NORMALIZED_TEXT_BYTES = 256;
 constexpr std::size_t MAX_USERNAME_LEN = 24;
 constexpr std::size_t MAX_USERS = 256;
+constexpr std::size_t LEADERBOARD_SIZE = 10;
 constexpr std::size_t PASSWORD_HASH_BYTES = 32;
 constexpr std::size_t PASSWORD_SALT_BYTES = 16;
 
-enum AyahStatus : uint8_t {
+enum AyahStatus : uint8_t
+{
     STATUS_NOT_MEMORIZED = 0,
     STATUS_MEMORIZED = 1,
     STATUS_FORGOTTEN = 2
@@ -22,7 +24,8 @@ enum AyahStatus : uint8_t {
 
 constexpr std::size_t AYAH_STATUS_COUNT = STATUS_FORGOTTEN + 1;
 
-enum EventType : uint8_t {
+enum EventType : uint8_t
+{
     EVENT_MEMORIZE = 1,
     EVENT_QUIZ_PASS = 2,
     EVENT_QUIZ_FAIL = 3,
@@ -31,20 +34,43 @@ enum EventType : uint8_t {
     EVENT_RESTORE = 6
 };
 
-enum class RevisionResult : uint8_t { None = 0, Pass = 1, Fail = 2 };
-enum class HistoryResult : uint8_t { Failure = 0, Success = 1 };
-enum class UserRole : uint8_t { Student = 0, Admin = 1 };
-enum class ConfigFlag : uint8_t { Disabled = 0, Enabled = 1 };
-enum class FileVersion : uint32_t { Initial = 1, AyahWithDisplayText = 2 };
+enum class RevisionResult : uint8_t
+{
+    None = 0,
+    Pass = 1,
+    Fail = 2
+};
+enum class HistoryResult : uint8_t
+{
+    Failure = 0,
+    Success = 1
+};
+enum class UserRole : uint8_t
+{
+    Student = 0,
+    Admin = 1
+};
+enum class ConfigFlag : uint8_t
+{
+    Disabled = 0,
+    Enabled = 1
+};
+enum class FileVersion : uint32_t
+{
+    Initial = 1,
+    AyahWithDisplayText = 2
+};
 
 #pragma pack(push, 1)
-struct FileHeader {
+struct FileHeader
+{
     char magic[4];
     FileVersion version;
     uint64_t record_count;
 };
 
-struct AyahRecord {
+struct AyahRecord
+{
     uint16_t global_id;
     uint8_t surah_num;
     uint8_t ayah_num;
@@ -52,7 +78,8 @@ struct AyahRecord {
     char normalized_text[NORMALIZED_TEXT_BYTES];
 };
 
-struct AyahProgress {
+struct AyahProgress
+{
     AyahStatus status;
     uint8_t streak;
     RevisionResult last_result;
@@ -60,7 +87,8 @@ struct AyahProgress {
     uint32_t due_minutes;
 };
 
-struct UserHeader {
+struct UserHeader
+{
     uint32_t student_id;
     char username[MAX_USERNAME_LEN];
     uint8_t password_hash[PASSWORD_HASH_BYTES];
@@ -72,12 +100,14 @@ struct UserHeader {
     uint64_t window_start;
 };
 
-struct UserDiskRecord {
+struct UserDiskRecord
+{
     UserHeader header;
     AyahProgress progress[JUZ_AMMA_COUNT];
 };
 
-struct HistoryRecord {
+struct HistoryRecord
+{
     uint64_t timestamp;
     uint32_t student_id;
     uint16_t ayah_id;
@@ -87,13 +117,15 @@ struct HistoryRecord {
     uint32_t reserved;
 };
 
-struct HistoryIndexRecord {
+struct HistoryIndexRecord
+{
     uint32_t student_id;
     uint64_t first_offset;
     uint32_t record_count;
 };
 
-struct SnapshotIndexRecord {
+struct SnapshotIndexRecord
+{
     uint32_t snapshot_id;
     uint32_t student_id;
     uint64_t timestamp;
@@ -101,7 +133,8 @@ struct SnapshotIndexRecord {
     uint32_t bit_length;
 };
 
-struct SystemConfig {
+struct SystemConfig
+{
     uint32_t max_submissions_per_window = 15;
     uint32_t window_duration_seconds = 3600;
     uint32_t points_per_new_ayah = 10;

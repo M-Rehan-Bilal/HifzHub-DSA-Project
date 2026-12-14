@@ -6,6 +6,7 @@ const authMessage = byId("auth-message");
 const dashboardMessage = byId("dashboard-message");
 const surahSelect = byId("surah-select");
 const ayahContainer = byId("ayah-container");
+const leaderboardList = byId("leaderboard-list");
 
 let authMode = "login";
 let session = null;
@@ -103,6 +104,7 @@ function clearSession(message = "") {
     byId("auth-form").reset();
     byId("ayah-list").classList.add("hidden");
     ayahContainer.replaceChildren();
+    leaderboardList.replaceChildren();
     surahSelect.value = "";
     showAuthForm("login");
     authMessage.textContent = message;
@@ -153,12 +155,24 @@ async function dashboardAction(action) {
     }
 }
 
+async function readLeaderboard(token) {
+    const result = await apiRequest("/leaderboard", { token });
+    if (session?.token !== token) return;
+
+    leaderboardList.replaceChildren(...result.leaders.map(row => {
+        const item = document.createElement("li");
+        item.textContent = `${row.username}: ${row.points} points`;
+        return item;
+    }));
+}
+
 async function readProgress(token) {
     const result = await apiRequest("/progress", { token });
     if (session?.token !== token) return;
     byId("memorized-count").textContent = result.memorized;
     byId("forgotten-count").textContent = result.forgotten;
     byId("not-memorized-count").textContent = result.not_memorized;
+    await readLeaderboard(token);
 }
 
 async function loadSurah(token, surah) {

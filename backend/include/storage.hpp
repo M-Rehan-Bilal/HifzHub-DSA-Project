@@ -5,29 +5,30 @@
 #include <filesystem>
 #include <vector>
 
-class BinaryStorage {
+class BinaryStorage
+{
 public:
     explicit BinaryStorage(std::filesystem::path data_dir);
 
-    bool init(SystemConfig& config, std::vector<AyahRecord>& ayahs,
-              std::vector<UserDiskRecord>& users);
-    bool append_user(const UserDiskRecord& user);
+    bool init(SystemConfig &config, std::vector<AyahRecord> &ayahs,
+              std::vector<UserDiskRecord> &users);
+    bool append_user(const UserDiskRecord &user);
 
     // Saves one student's header and one ayah entry, plus the history event, in one step.
-    bool save_progress(const UserHeader& header, const AyahProgress& progress,
-                       const HistoryRecord& event);
+    bool save_progress(const UserHeader &header, const AyahProgress &progress,
+                       const HistoryRecord &event);
 
     // Replaces config.bin atomically (write a temp file, then rename).
-    bool save_config(const SystemConfig& config);
+    bool save_config(const SystemConfig &config);
 
 private:
     struct PendingProgress;
 
-    bool load_config(SystemConfig& config);
-    bool load_ayahs(std::vector<AyahRecord>& ayahs);
-    bool load_users(std::vector<UserDiskRecord>& users);
+    bool load_config(SystemConfig &config);
+    bool load_ayahs(std::vector<AyahRecord> &ayahs);
+    bool load_users(std::vector<UserDiskRecord> &users);
     bool recover_progress();
-    bool apply_progress(const PendingProgress& pending);
+    bool apply_progress(const PendingProgress &pending);
 
     std::filesystem::path dir_;
 };
