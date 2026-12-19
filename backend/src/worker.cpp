@@ -53,6 +53,14 @@ namespace
         state.leaderboard.insert(RankKey{new_points, username});
     }
 
+    // Keeps the newest RECENT_EVENT_LIMIT events for one student.
+    void remember_event(StudentRuntime &runtime, const HistoryRecord &event)
+    {
+        runtime.recent.push_front(event);
+        if (runtime.recent.size() > RECENT_EVENT_LIMIT)
+            runtime.recent.pop_back();
+    }
+
     // Writes one ayah change and its history event to disk, then updates memory.
     bool commit_progress(ServerState &state, uint32_t id, uint16_t ayah_id,
                          const UserHeader &header, const AyahProgress &progress,
@@ -69,6 +77,7 @@ namespace
 
         user.header = header;
         user.progress[ayah_id] = progress;
+        remember_event(state.runtime[id], event);
         return true;
     }
 
@@ -318,6 +327,43 @@ namespace
         ok(request, "{}");
     }
 
+    // Sets every ayah of one Surah back to Not Memorized.
+    void reset_surah(ServerState &state, MutationRequest &request)
+    {
+        const auto id = session_student(state, request.token);
+        if (!id)
+            return error(request, StatusCode::Unauthorized_401, "Sign in to continue.");
+
+        SyllabusNode *surah = state.syllabus.surah(request.surah);
+        if (!surah)
+            return error(request, StatusCode::NotFound_404, "Surah not found.");
+
+        // Collect the ayat that are not already Not Memorized (DFS post-order).
+        std::vector<uint16_t> ayah_ids;
+        Syllabus::postorder(surah, [&](const SyllabusNode *node)
+        {
+            if (node->kind == SyllabusNode::AYAH &&
+                state.users[*id].progress[node->ayah_id].status != STATUS_NOT_MEMORIZED)
+            {
+                ayah_ids.push_back(node->ayah_id);
+            }
+        });
+
+        const uint64_t now = now_seconds();
+        for (uint16_t ayah_id : ayah_ids)
+        {
+            const UserHeader header = state.users[*id].header;
+            const AyahProgress cleared{}; // all zero: Not Memorized
+            const HistoryRecord event{now, *id, ayah_id, EVENT_RESET,
+                                      HistoryResult::Success, 0, 0};
+
+            if (!commit_progress(state, *id, ayah_id, header, cleared, event))
+                return storage_error(state, request);
+        }
+
+        ok(request, "{\"reset\":" + std::to_string(ayah_ids.size()) + "}");
+    }
+
     void handle_mutation(ServerState &state, MutationRequest &request)
     {
         std::unique_lock<std::shared_mutex> lock(state.mutex);
@@ -356,6 +402,9 @@ namespace
                 break;
             case MutationType::Undo:
                 undo(state, request);
+                break;
+            case MutationType::ResetSurah:
+                reset_surah(state, request);
                 break;
             default:
                 break;

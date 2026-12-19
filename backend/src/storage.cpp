@@ -527,7 +527,8 @@ bool BinaryStorage::apply_progress(
         event.event_type == EVENT_MEMORIZE ||
         event.event_type == EVENT_QUIZ_PASS ||
         event.event_type == EVENT_QUIZ_FAIL ||
-        event.event_type == EVENT_UNDO;
+        event.event_type == EVENT_UNDO ||
+        event.event_type == EVENT_RESET;
 
     // Validate the pending operation
     if (event.student_id != pending.header.student_id ||

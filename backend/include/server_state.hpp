@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bloom_filter.hpp"
+#include "models.hpp"
 #include "request_queue.hpp"
 #include "revision.hpp"
 #include "skip_list.hpp"
@@ -8,6 +9,8 @@
 #include "surah_search.hpp"
 #include "syllabus.hpp"
 
+#include <cstdint>
+#include <filesystem>
 #include <set>
 #include <shared_mutex>
 #include <string>
@@ -56,6 +59,7 @@ struct ServerState
 
     std::unordered_map<std::string, uint32_t> usernames; // Username -> student id (exact answer).
     BloomFilter username_filter;                         // Fast "not taken" check in front of usernames.
+
     std::unordered_map<std::string, uint32_t> sessions;
 
     Leaderboard leaderboard;                   // Ranking by points, kept in step with users.

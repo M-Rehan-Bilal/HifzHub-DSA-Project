@@ -13,12 +13,14 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <list>
 
 // ---- Constants --------------------------------------------------------------
 
 constexpr uint32_t MINUTES_PER_DAY = 1440;
 constexpr uint32_t MIN_REVISION_DELAY_MINUTES = 60;
 constexpr std::size_t REVISION_STEP_COUNT = 5; // the ladder has five steps
+constexpr std::size_t RECENT_EVENT_LIMIT = 20;
 
 // ---- Revision heap entry ----------------------------------------------------
 
@@ -57,6 +59,7 @@ struct StudentRuntime
 {
     RevisionQueue revisions;
     std::stack<UndoEntry> undo;
+    std::list<HistoryRecord> recent; // newest first, at most RECENT_EVENT_LIMIT
     int quiz_ayah = -1;  // ayah in the open quiz, -1 if none
     int quiz_blank = -1; // hidden word, as an index into the normalized words
 };

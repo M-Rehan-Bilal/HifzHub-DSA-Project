@@ -16,7 +16,8 @@ enum class MutationType
     Logout,
     Answer,
     Undo,
-    UpdateConfig
+    UpdateConfig,
+    ResetSurah
 };
 
 struct MutationRequest
@@ -29,6 +30,7 @@ struct MutationRequest
     uint8_t password_salt[PASSWORD_SALT_BYTES]{};
     std::string token;
     uint16_t ayah_id = 0;
+    uint16_t surah = 0;  // Surah number, for ResetSurah
     std::string answer;  // typed word, for Answer
     SystemConfig config; // new settings, for UpdateConfig
 
