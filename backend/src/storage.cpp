@@ -237,6 +237,23 @@ bool BinaryStorage::save_config(const SystemConfig &config)
     return true;
 }
 
+bool BinaryStorage::load_history(std::vector<HistoryRecord> &records)
+{
+    std::ifstream in(dir_ / "history.log", std::ios::binary);
+
+    FileHeader header{};
+    if (!read_header(in, header) || header.version != FileVersion::Initial)
+        return false;
+
+    records.resize(header.record_count);
+    for (auto &record : records)
+    {
+        if (!read_record(in, record))
+            return false;
+    }
+    return true;
+}
+
 // Load all ayat from ayahs.bin
 
 bool BinaryStorage::load_ayahs(
