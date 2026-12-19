@@ -76,7 +76,7 @@ namespace
         {
             return error(request, StatusCode::Forbidden_403, "Registrations are currently closed.");
         }
-        if (state.usernames.count(request.username))
+        if (is_username_taken(state, request.username))
         {
             return error(request, StatusCode::Conflict_409, "Username is already taken.");
         }
@@ -107,6 +107,7 @@ namespace
         state.users.push_back(user);
         state.runtime.emplace_back();
         state.usernames.emplace(request.username, id);
+        state.username_filter.add(request.username);
         state.leaderboard.insert(RankKey{0, request.username});
         state.sessions.emplace(request.token, id);
         request.status = StatusCode::Created_201;

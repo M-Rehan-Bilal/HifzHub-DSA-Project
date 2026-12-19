@@ -158,7 +158,7 @@ namespace
         }
 
         std::shared_lock<std::shared_mutex> lock(state.mutex);
-        send_json(res, StatusCode::OK_200, state.usernames.count(name) ?
+        send_json(res, StatusCode::OK_200, is_username_taken(state, name) ?
                             "{\"available\":false}" : "{\"available\":true}"); });
 
         server.Post("/signup", [&](const Request &req, Response &res)
@@ -447,9 +447,13 @@ namespace
         for (const auto &user : state.users)
         {
             const uint32_t id = user.header.student_id;
-            if (!state.usernames.emplace(user.header.username, id).second)
+            const std::string name(user.header.username);
+
+            if (!state.usernames.emplace(name, id).second)
                 return false;
-            state.leaderboard.insert(RankKey{user.header.points, std::string(user.header.username)});
+
+            state.username_filter.add(name); // Rebuild the Bloom filter from users.bin.
+            state.leaderboard.insert(RankKey{user.header.points, name});
         }
 
         // Rebuild each student's revision heap from the saved progress.

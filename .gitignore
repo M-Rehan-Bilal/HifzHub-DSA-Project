@@ -1,26 +1,17 @@
-# Compiled executables
-/hifzhub
-/hifzhub.exe
+# Compiled binary (backend/hifzhub)
+backend/hifzhub
+hifzhub
 
-# C++ compilation files
+# Object files and build output
 *.o
-*.obj
 *.out
 
-# Temporary and recovery files
-*.tmp
-*.pending
+# Runtime data created by the server
+backend/data/*.bin
+backend/data/*.log
+backend/data/*.tmp
+backend/data/*.pending
 
-# Python cache
-__pycache__/
-*.pyc
-
-# IDE settings
+# Editor and OS files
 .vscode/
-.idea/
-
-# Operating system files
 .DS_Store
-Thumbs.db
-*.exe
-*.dll
