@@ -3,6 +3,7 @@
 #include "request_queue.hpp"
 #include "revision.hpp"
 #include "storage.hpp"
+#include "syllabus.hpp"
 
 #include <set>
 #include <shared_mutex>
@@ -46,6 +47,7 @@ struct ServerState
     SystemConfig config;
     std::vector<AyahRecord> ayahs;
     std::vector<UserDiskRecord> users;   // users[student_id].progress[ayah_id]
+    Syllabus syllabus;
     std::vector<StudentRuntime> runtime; // Parallel to users: revision heap, undo stack, open quiz.
     std::unordered_map<std::string, uint32_t> usernames;
     std::unordered_map<std::string, uint32_t> sessions;

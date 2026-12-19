@@ -3,6 +3,7 @@
 #include "revision.hpp"
 #include "server_state.hpp"
 #include "httplib.h"
+#include "surah_names.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -439,6 +440,46 @@ namespace
         send_json(res, StatusCode::OK_200, body + "]}"); });
     }
 
+    void write_syllabus_node(const SyllabusNode *node, std::string &out)
+    {
+        out += "{\"name\":" + json::quote(node->name);
+        out += ",\"kind\":\"";
+        if (node->kind == SyllabusNode::ROOT)
+            out += "root";
+        else if (node->kind == SyllabusNode::SURAH)
+            out += "surah";
+        else
+            out += "ayah";
+        out += "\",\"number\":" + std::to_string(node->number);
+
+        if (node->kind == SyllabusNode::AYAH)
+            out += ",\"id\":" + std::to_string(node->ayah_id);
+
+        out += ",\"children\":[";
+        bool first = true;
+        for (const SyllabusNode *child = node->first_child; child; child = child->next_sibling)
+        {
+            if (!first)
+                out += ',';
+            first = false;
+            write_syllabus_node(child, out);
+        }
+        out += "]}";
+    }
+
+    void syllabus_routes(httplib::Server &server, ServerState &state)
+    {
+        // The syllabus is the same for every student and holds no personal
+        // data, so no sign-in is required.
+        server.Get("/syllabus", [&](const Request &, Response &res)
+        {
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            std::string body;
+            write_syllabus_node(state.syllabus.root(), body);
+            send_json(res, StatusCode::OK_200, body);
+        });
+}
+
     bool load_state(ServerState &state)
     {
         if (!state.storage.init(state.config, state.ayahs, state.users))
@@ -490,6 +531,8 @@ int main(int argc, char *argv[])
             return 1;
         }
 
+        state.syllabus.build(state.ayahs, SURAH_NAMES);
+
         httplib::Server server;
         server.set_payload_max_length(MAX_HTTP_BODY_BYTES);
         server.set_error_handler([](const Request &, Response &response)
@@ -515,6 +558,7 @@ int main(int argc, char *argv[])
         revision_routes(server, state);
         admin_routes(server, state);
         leaderboard_routes(server, state);
+        syllabus_routes(server, state);
 
         const char *host = std::getenv("HIFZHUB_BIND_HOST");
         if (!host || !*host)
