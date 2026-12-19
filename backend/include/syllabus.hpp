@@ -48,6 +48,16 @@ public:
             preorder(child, visit);
     }
 
+    template <typename Visit>
+    static void postorder(const SyllabusNode *node, Visit visit)
+    {
+        if (!node)
+            return;
+        for (const SyllabusNode *child = node->first_child; child; child = child->next_sibling)
+            postorder(child, visit);
+        visit(node);
+    }
+
 private:
     std::vector<SyllabusNode> nodes_;
     SyllabusNode *root_ = nullptr;

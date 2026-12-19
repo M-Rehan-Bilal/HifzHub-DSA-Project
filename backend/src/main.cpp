@@ -4,6 +4,8 @@
 #include "server_state.hpp"
 #include "httplib.h"
 #include "surah_names.hpp"
+#include "merge_sort.hpp"
+#include "surah_search.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -12,6 +14,9 @@
 #include <iostream>
 #include <optional>
 #include <thread>
+#include <list>
+#include <queue>
+#include <unordered_set>
 
 namespace
 {
@@ -148,6 +153,172 @@ namespace
         return valid;
     }
 
+    void navigation_routes(httplib::Server &server, ServerState &state)
+    {
+        // Public: Surah names are not personal data.
+        server.Get("/surahs/search", [&](const Request &req, Response &res)
+        {
+            const std::string text = req.get_param_value("name");
+            if (text.size() > 64)
+                return error(res, StatusCode::BadRequest_400, "Search text is too long.");
+
+            std::string body = "{\"surahs\":[";
+            bool first = true;
+            for (int number : state.surah_search.prefix_search(text))
+            {
+                if (!first)
+                    body += ',';
+                first = false;
+                body += "{\"number\":" + std::to_string(number) +
+                        ",\"name\":" + json::quote(SURAH_NAMES[number]) + "}";
+            }
+            send_json(res, StatusCode::OK_200, body + "]}");
+        });
+
+        // BFS from the given ayah. Neighbours of a node are its parent and its children.
+        server.Get("/ayahs/nearest", [&](const Request &req, Response &res)
+        {
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            const auto user = student_id(state, req);
+            if (!user)
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+
+            const int from = req.has_param("from") ? parse_number(req.get_param_value("from")) : 0;
+            if (from < 0 || from >= static_cast<int>(state.ayahs.size()))
+                return error(res, StatusCode::NotFound_404, "Ayah not found.");
+
+            const auto &progress = state.users[*user].progress;
+            auto is_gap = [&](const SyllabusNode *node)
+            {
+                return node->kind == SyllabusNode::AYAH &&
+                       progress[node->ayah_id].status != STATUS_MEMORIZED;
+            };
+
+            const SyllabusNode *start = state.syllabus.ayah(static_cast<uint16_t>(from));
+            std::queue<std::pair<const SyllabusNode *, int>> queue;
+            std::unordered_set<const SyllabusNode *> seen;
+            queue.push({start, 0});
+            seen.insert(start);
+
+            while (!queue.empty())
+            {
+                const SyllabusNode *node = queue.front().first;
+                const int distance = queue.front().second;
+                queue.pop();
+
+                if (is_gap(node))
+                {
+                    return send_json(res, StatusCode::OK_200,
+                        "{\"id\":" + std::to_string(node->ayah_id) +
+                        ",\"surah\":" + std::to_string(node->parent->number) +
+                        ",\"ayah\":" + std::to_string(node->number) +
+                        ",\"status\":" + json::quote(status_name(progress[node->ayah_id].status)) +
+                        ",\"distance\":" + std::to_string(distance) + "}");
+                }
+
+                auto visit = [&](const SyllabusNode *next)
+                {
+                    if (seen.insert(next).second)
+                        queue.push({next, distance + 1});
+                };
+                if (node->parent)
+                    visit(node->parent);
+                for (const SyllabusNode *child = node->first_child; child; child = child->next_sibling)
+                    visit(child);
+            }
+
+            return error(res, StatusCode::NotFound_404, "Every ayah is memorized.");
+        });
+
+        // Post-order DFS over one Surah's ayat, counting the memorized ones.
+        server.Get("/surahs/:number/mastery", [&](const Request &req, Response &res)
+        {
+            const int surah = parse_number(req.path_params.at("number"));
+            if (surah < JUZ_AMMA_FIRST_SURAH || surah > JUZ_AMMA_LAST_SURAH)
+                return error(res, StatusCode::NotFound_404, "Surah not found.");
+
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            const auto user = student_id(state, req);
+            if (!user)
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+
+            const auto &progress = state.users[*user].progress;
+            int total = 0;
+            int memorized = 0;
+            Syllabus::postorder(state.syllabus.surah(static_cast<uint16_t>(surah)),
+                [&](const SyllabusNode *node)
+                {
+                    if (node->kind != SyllabusNode::AYAH)
+                        return;
+                    ++total;
+                    if (progress[node->ayah_id].status == STATUS_MEMORIZED)
+                        ++memorized;
+                });
+
+            const int percent = total == 0 ? 0 : memorized * 100 / total;
+            send_json(res, StatusCode::OK_200,
+                "{\"surah\":" + std::to_string(surah) +
+                ",\"memorized\":" + std::to_string(memorized) +
+                ",\"total\":" + std::to_string(total) +
+                ",\"percent\":" + std::to_string(percent) + "}");
+        });
+    }
+
+    const char *event_name(EventType type)
+    {
+        switch (type)
+        {
+        case EVENT_MEMORIZE: return "memorize";
+        case EVENT_QUIZ_PASS: return "quiz_pass";
+        case EVENT_QUIZ_FAIL: return "quiz_fail";
+        case EVENT_UNDO: return "undo";
+        case EVENT_RESET: return "reset";
+        default: return "restore";
+        }
+    }
+
+    std::string recent_events_json(const std::list<HistoryRecord> &events)
+    {
+        std::string out = "[";
+        bool first = true;
+        for (const HistoryRecord &event : events)
+        {
+            if (!first)
+                out += ',';
+            first = false;
+            out += "{\"time\":" + std::to_string(event.timestamp) +
+                   ",\"ayah_id\":" + std::to_string(event.ayah_id) +
+                   ",\"event\":\"" + event_name(event.event_type) + "\"" +
+                   ",\"success\":" + (event.result == HistoryResult::Success ? "true" : "false") + "}";
+        }
+        return out + "]";
+    }
+
+    // One ayah row for sorting. Its progress is copied in.
+    struct AyahRow
+    {
+        uint16_t id;
+        uint8_t number;
+        AyahProgress progress;
+    };
+
+    // Ayat with no due time (not memorized or forgotten) sort last.
+    uint32_t due_key(const AyahRow &row)
+    {
+        return row.progress.due_minutes == 0 ? UINT32_MAX : row.progress.due_minutes;
+    }
+
+    // Memorized first, then Forgotten, then Not Memorized.
+    int status_rank(AyahStatus status)
+    {
+        switch (status)
+        {
+        case STATUS_MEMORIZED: return 0;
+        case STATUS_FORGOTTEN: return 1;
+        default: return 2;
+        }
+    }
+
     void account_routes(httplib::Server &server, ServerState &state)
     {
         server.Get("/users/check", [&](const Request &req, Response &res)
@@ -230,72 +401,119 @@ namespace
     void memorization_routes(httplib::Server &server, ServerState &state)
     {
         server.Get("/ayahs/:id", [&](const Request &req, Response &res)
-                   {
-        const int id = parse_number(req.path_params.at("id"));
-        if (id < 0 || id >= static_cast<int>(state.ayahs.size())) {
-            return error(res, StatusCode::NotFound_404, "Ayah not found.");
-        }
+        {
+            const int id = parse_number(req.path_params.at("id"));
+            if (id < 0 || id >= static_cast<int>(state.ayahs.size()))
+                return error(res, StatusCode::NotFound_404, "Ayah not found.");
 
-        const auto& ayah = state.ayahs[id];
-        if (!req.has_header("Authorization")) {
-            return send_json(res, StatusCode::OK_200, ayah_json(ayah, nullptr));
-        }
+            const auto &ayah = state.ayahs[id];
+            if (!req.has_header("Authorization"))
+                return send_json(res, StatusCode::OK_200, ayah_json(ayah, nullptr));
 
-        std::shared_lock<std::shared_mutex> lock(state.mutex);
-        const auto user = student_id(state, req);
-        if (!user) return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
-        send_json(res, StatusCode::OK_200, ayah_json(ayah, &state.users[*user].progress[id])); });
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            const auto user = student_id(state, req);
+            if (!user)
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            send_json(res, StatusCode::OK_200, ayah_json(ayah, &state.users[*user].progress[id]));
+        });
 
+        // Ayat of one Surah, sorted by number, due, accuracy or progress (merge sort).
         server.Get("/surahs/:number/ayahs", [&](const Request &req, Response &res)
-                   {
-        const int surah = parse_number(req.path_params.at("number"));
-        if (surah < JUZ_AMMA_FIRST_SURAH || surah > JUZ_AMMA_LAST_SURAH) return error(res, StatusCode::NotFound_404, "Surah not found.");
-        if (req.has_param("sort") && req.get_param_value("sort") != "number") {
-            return error(res, StatusCode::BadRequest_400, "Use sort=number to list ayat in order.");
-        }
+        {
+            const int surah = parse_number(req.path_params.at("number"));
+            if (surah < JUZ_AMMA_FIRST_SURAH || surah > JUZ_AMMA_LAST_SURAH)
+                return error(res, StatusCode::NotFound_404, "Surah not found.");
 
-        std::shared_lock<std::shared_mutex> lock(state.mutex);
-        const auto user = student_id(state, req);
-        if (!user) return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            const std::string sort = req.has_param("sort") ? req.get_param_value("sort") : "number";
+            if (sort != "number" && sort != "due" && sort != "accuracy" && sort != "progress")
+                return error(res, StatusCode::BadRequest_400,
+                             "Use sort=number, due, accuracy or progress.");
 
-        const auto& progress = state.users[*user].progress;
-        const auto first = std::lower_bound(
-            state.ayahs.begin(), state.ayahs.end(), surah,
-            [](const AyahRecord& ayah, int number) { return ayah.surah_num < number; });
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            const auto user = student_id(state, req);
+            if (!user)
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
 
-        std::string body = "{\"ayahs\":[";
-        for (auto it = first; it != state.ayahs.end() && it->surah_num == surah; ++it) {
-            if (it != first) body += ',';
-            body += ayah_json(*it, &progress[it->global_id]);
-        }
-        send_json(res, StatusCode::OK_200, body + "]}"); });
+            const auto &progress = state.users[*user].progress;
+            const auto first = std::lower_bound(
+                state.ayahs.begin(), state.ayahs.end(), surah,
+                [](const AyahRecord &ayah, int number) { return ayah.surah_num < number; });
+
+            std::vector<AyahRow> rows;
+            for (auto it = first; it != state.ayahs.end() && it->surah_num == surah; ++it)
+                rows.push_back(AyahRow{it->global_id, it->ayah_num, progress[it->global_id]});
+
+            if (sort == "number")
+                merge_sort(rows, [](const AyahRow &a, const AyahRow &b) { return a.number < b.number; });
+            else if (sort == "due")
+                merge_sort(rows, [](const AyahRow &a, const AyahRow &b) { return due_key(a) < due_key(b); });
+            else if (sort == "accuracy")
+                merge_sort(rows, [](const AyahRow &a, const AyahRow &b)
+                           { return a.progress.fail_count < b.progress.fail_count; });
+            else
+                merge_sort(rows, [](const AyahRow &a, const AyahRow &b)
+                           { return status_rank(a.progress.status) < status_rank(b.progress.status); });
+
+            std::string body = "{\"ayahs\":[";
+            bool first_row = true;
+            for (const AyahRow &row : rows)
+            {
+                if (!first_row)
+                    body += ',';
+                first_row = false;
+                body += ayah_json(state.ayahs[row.id], &row.progress);
+            }
+            send_json(res, StatusCode::OK_200, body + "]}");
+        });
 
         server.Post("/ayahs/:id/memorize", [&](const Request &req, Response &res)
-                    {
-        const int id = parse_number(req.path_params.at("id"));
-        if (id < 0 || id >= static_cast<int>(state.ayahs.size())) {
-            return error(res, StatusCode::NotFound_404, "Ayah not found.");
-        }
+        {
+            const int id = parse_number(req.path_params.at("id"));
+            if (id < 0 || id >= static_cast<int>(state.ayahs.size()))
+                return error(res, StatusCode::NotFound_404, "Ayah not found.");
 
-        MutationRequest mutation(MutationType::Memorize);
-        mutation.token = bearer_token(req);
-        if (mutation.token.empty()) return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
-        mutation.ayah_id = static_cast<uint16_t>(id);
-        dispatch(state, mutation, res); });
+            MutationRequest mutation(MutationType::Memorize);
+            mutation.token = bearer_token(req);
+            if (mutation.token.empty())
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            mutation.ayah_id = static_cast<uint16_t>(id);
+            dispatch(state, mutation, res);
+        });
+
+        // Bulk reset of one Surah to Not Memorized (DFS in the worker).
+        server.Post("/surahs/:number/reset", [&](const Request &req, Response &res)
+        {
+            const int surah = parse_number(req.path_params.at("number"));
+            if (surah < JUZ_AMMA_FIRST_SURAH || surah > JUZ_AMMA_LAST_SURAH)
+                return error(res, StatusCode::NotFound_404, "Surah not found.");
+
+            MutationRequest mutation(MutationType::ResetSurah);
+            mutation.token = bearer_token(req);
+            if (mutation.token.empty())
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            mutation.surah = static_cast<uint16_t>(surah);
+            dispatch(state, mutation, res);
+        });
 
         server.Get("/progress", [&](const Request &req, Response &res)
-                   {
-        std::shared_lock<std::shared_mutex> lock(state.mutex);
-        const auto id = student_id(state, req);
-        if (!id) return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+        {
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            const auto id = student_id(state, req);
+            if (!id)
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
 
-        const auto& user = state.users[*id];
-        unsigned counts[AYAH_STATUS_COUNT]{};
-        for (const auto& ayah : user.progress) ++counts[ayah.status];
-        send_json(res, StatusCode::OK_200, "{\"memorized\":" + std::to_string(counts[STATUS_MEMORIZED]) +
-                            ",\"forgotten\":" + std::to_string(counts[STATUS_FORGOTTEN]) +
-                            ",\"not_memorized\":" + std::to_string(counts[STATUS_NOT_MEMORIZED]) +
-                            ",\"points\":" + std::to_string(user.header.points) + "}"); });
+            const auto &user = state.users[*id];
+            unsigned counts[AYAH_STATUS_COUNT]{};
+            for (const auto &ayah : user.progress)
+                ++counts[ayah.status];
+
+            send_json(res, StatusCode::OK_200,
+                "{\"memorized\":" + std::to_string(counts[STATUS_MEMORIZED]) +
+                ",\"forgotten\":" + std::to_string(counts[STATUS_FORGOTTEN]) +
+                ",\"not_memorized\":" + std::to_string(counts[STATUS_NOT_MEMORIZED]) +
+                ",\"points\":" + std::to_string(user.header.points) +
+                ",\"recent_events\":" + recent_events_json(state.runtime[*id].recent) + "}");
+        });
     }
 
     void revision_routes(httplib::Server &server, ServerState &state)
@@ -532,6 +750,7 @@ int main(int argc, char *argv[])
         }
 
         state.syllabus.build(state.ayahs, SURAH_NAMES);
+        state.surah_search.build(SURAH_NAMES);
 
         httplib::Server server;
         server.set_payload_max_length(MAX_HTTP_BODY_BYTES);
@@ -554,6 +773,7 @@ int main(int argc, char *argv[])
                            { res.status = StatusCode::NoContent_204; });
         }
         account_routes(server, state);
+        navigation_routes(server, state);
         memorization_routes(server, state);
         revision_routes(server, state);
         admin_routes(server, state);
