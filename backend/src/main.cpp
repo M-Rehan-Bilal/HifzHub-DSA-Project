@@ -10,6 +10,9 @@
 #include <initializer_list>
 #include <iostream>
 #include <optional>
+#include <shared_mutex>
+#include <string_view>
+#include <system_error>
 #include <thread>
 
 namespace
@@ -41,6 +44,16 @@ namespace
         int value;
         const auto result = std::from_chars(input.data(), input.data() + input.size(), value);
         return result.ec == std::errc{} && result.ptr == input.data() + input.size() ? value : -1;
+    }
+
+    // Parses a whole non-negative number. Returns false if the text is not a valid number.
+    bool parse_u64(std::string_view input, uint64_t &value)
+    {
+        if (input.empty())
+            return false;
+        const char *end = input.data() + input.size();
+        const auto result = std::from_chars(input.data(), end, value);
+        return result.ec == std::errc{} && result.ptr == end;
     }
 
     std::string bearer_token(const Request &request)
@@ -439,10 +452,48 @@ namespace
         send_json(res, StatusCode::OK_200, body + "]}"); });
     }
 
+    void history_routes(httplib::Server &server, ServerState &state)
+    {
+        server.Get("/history", [&](const Request &req, Response &res)
+                   {
+        std::shared_lock<std::shared_mutex> lock(state.mutex);
+        const auto id = student_id(state, req);
+        if (!id) return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+
+        uint64_t from = 0;
+        uint64_t to = UINT64_MAX;
+        if (req.has_param("from") && !parse_u64(req.get_param_value("from"), from))
+            return error(res, StatusCode::BadRequest_400, "from must be a whole number of seconds.");
+        if (req.has_param("to") && !parse_u64(req.get_param_value("to"), to))
+            return error(res, StatusCode::BadRequest_400, "to must be a whole number of seconds.");
+
+        std::string body = "{\"history\":[";
+        bool first = true;
+        for (const auto &record : state.history.range(from, to)) {
+            if (record.student_id != *id) continue; // only this student's attempts
+            if (!first) body += ',';
+            first = false;
+            body += "{\"timestamp\":" + std::to_string(record.timestamp) +
+                    ",\"ayah_id\":" + std::to_string(record.ayah_id) +
+                    ",\"event_type\":" + std::to_string(static_cast<unsigned>(record.event_type)) +
+                    ",\"result\":" + std::to_string(static_cast<unsigned>(record.result)) +
+                    ",\"interval_days\":" + std::to_string(record.interval_days) + "}";
+        }
+        send_json(res, StatusCode::OK_200, body + "]}"); });
+    }
+
+    // Rebuilds in-memory structures from the binary files at start-up.
     bool load_state(ServerState &state)
     {
         if (!state.storage.init(state.config, state.ayahs, state.users))
             return false;
+
+        // Rebuild the history skip list from history.log.
+        std::vector<HistoryRecord> history;
+        if (!state.storage.load_history(history))
+            return false;
+        for (const auto &record : history)
+            state.history.insert(record.timestamp, record);
 
         for (const auto &user : state.users)
         {
@@ -519,6 +570,7 @@ int main(int argc, char *argv[])
         revision_routes(server, state);
         admin_routes(server, state);
         leaderboard_routes(server, state);
+        history_routes(server, state);
 
         const char *host = std::getenv("HIFZHUB_BIND_HOST");
         if (!host || !*host)

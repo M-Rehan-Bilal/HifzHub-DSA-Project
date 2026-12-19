@@ -21,6 +21,9 @@ public:
     // Replaces config.bin atomically (write a temp file, then rename).
     bool save_config(const SystemConfig &config);
 
+    // Reads every record from history.log, in the order they were written.
+    bool load_history(std::vector<HistoryRecord> &records);
+
 private:
     struct PendingProgress;
 

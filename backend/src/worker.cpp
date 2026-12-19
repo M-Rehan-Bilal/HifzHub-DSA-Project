@@ -61,6 +61,8 @@ namespace
         if (!state.storage.save_progress(header, progress, event))
             return false;
 
+        state.history.insert(event.timestamp, event); // NEW: index the event
+
         auto &user = state.users[id];
         update_rank(state, std::string(user.header.username),
                     user.header.points, header.points);
