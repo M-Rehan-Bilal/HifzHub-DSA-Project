@@ -1,19 +1,29 @@
 #include "auth.hpp"
+#include "httplib.h"
 #include "json.hpp"
+#include "merge_sort.hpp"
 #include "revision.hpp"
 #include "server_state.hpp"
-#include "httplib.h"
+#include "surah_names.hpp"
+#include "surah_search.hpp"
+#include "syllabus.hpp"
 
 #include <algorithm>
 #include <charconv>
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <initializer_list>
 #include <iostream>
+#include <list>
 #include <optional>
+#include <queue>
 #include <shared_mutex>
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <unordered_set>
+#include <vector>
 
 namespace
 {
@@ -160,326 +170,606 @@ namespace
         return valid;
     }
 
+    // Registered before memorization_routes, so "/ayahs/nearest" matches
+    // here before the "/ayahs/:id" pattern can treat "nearest" as an id.
+    void navigation_routes(httplib::Server &server, ServerState &state)
+    {
+        // Public: Surah names are not personal data.
+        server.Get("/surahs/search", [&](const Request &req, Response &res)
+                   {
+            const std::string text = req.get_param_value("name");
+            if (text.size() > 64)
+                return error(res, StatusCode::BadRequest_400, "Search text is too long.");
+
+            std::string body = "{\"surahs\":[";
+            bool first = true;
+            for (int number : state.surah_search.prefix_search(text))
+            {
+                if (!first)
+                    body += ',';
+                first = false;
+                body += "{\"number\":" + std::to_string(number) +
+                        ",\"name\":" + json::quote(SURAH_NAMES[number]) + "}";
+            }
+            send_json(res, StatusCode::OK_200, body + "]}"); });
+
+        // BFS from the given ayah. Neighbours of a node are its parent and its children.
+        server.Get("/ayahs/nearest", [&](const Request &req, Response &res)
+                   {
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            const auto user = student_id(state, req);
+            if (!user)
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+
+            const int from = req.has_param("from") ? parse_number(req.get_param_value("from")) : 0;
+            if (from < 0 || from >= static_cast<int>(state.ayahs.size()))
+                return error(res, StatusCode::NotFound_404, "Ayah not found.");
+
+            const auto &progress = state.users[*user].progress;
+            auto is_gap = [&](const SyllabusNode *node)
+            {
+                return node->kind == SyllabusNode::AYAH &&
+                       progress[node->ayah_id].status != STATUS_MEMORIZED;
+            };
+
+            const SyllabusNode *start = state.syllabus.ayah(static_cast<uint16_t>(from));
+            std::queue<std::pair<const SyllabusNode *, int>> queue;
+            std::unordered_set<const SyllabusNode *> seen;
+            queue.push({start, 0});
+            seen.insert(start);
+
+            while (!queue.empty())
+            {
+                const SyllabusNode *node = queue.front().first;
+                const int distance = queue.front().second;
+                queue.pop();
+
+                if (is_gap(node))
+                {
+                    return send_json(res, StatusCode::OK_200,
+                        "{\"id\":" + std::to_string(node->ayah_id) +
+                        ",\"surah\":" + std::to_string(node->parent->number) +
+                        ",\"ayah\":" + std::to_string(node->number) +
+                        ",\"status\":" + json::quote(status_name(progress[node->ayah_id].status)) +
+                        ",\"distance\":" + std::to_string(distance) + "}");
+                }
+
+                auto visit = [&](const SyllabusNode *next)
+                {
+                    if (seen.insert(next).second)
+                        queue.push({next, distance + 1});
+                };
+                if (node->parent)
+                    visit(node->parent);
+                for (const SyllabusNode *child = node->first_child; child; child = child->next_sibling)
+                    visit(child);
+            }
+
+            return error(res, StatusCode::NotFound_404, "Every ayah is memorized."); });
+
+        // Post-order DFS over one Surah's ayat, counting the memorized ones.
+        server.Get("/surahs/:number/mastery", [&](const Request &req, Response &res)
+                   {
+            const int surah = parse_number(req.path_params.at("number"));
+            if (surah < JUZ_AMMA_FIRST_SURAH || surah > JUZ_AMMA_LAST_SURAH)
+                return error(res, StatusCode::NotFound_404, "Surah not found.");
+
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            const auto user = student_id(state, req);
+            if (!user)
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+
+            const auto &progress = state.users[*user].progress;
+            int total = 0;
+            int memorized = 0;
+            Syllabus::postorder(state.syllabus.surah(static_cast<uint16_t>(surah)),
+                [&](const SyllabusNode *node)
+                {
+                    if (node->kind != SyllabusNode::AYAH)
+                        return;
+                    ++total;
+                    if (progress[node->ayah_id].status == STATUS_MEMORIZED)
+                        ++memorized;
+                });
+
+            const int percent = total == 0 ? 0 : memorized * 100 / total;
+            send_json(res, StatusCode::OK_200,
+                "{\"surah\":" + std::to_string(surah) +
+                ",\"memorized\":" + std::to_string(memorized) +
+                ",\"total\":" + std::to_string(total) +
+                ",\"percent\":" + std::to_string(percent) + "}"); });
+    }
+
+    const char *event_name(EventType type)
+    {
+        switch (type)
+        {
+        case EVENT_MEMORIZE:
+            return "memorize";
+        case EVENT_QUIZ_PASS:
+            return "quiz_pass";
+        case EVENT_QUIZ_FAIL:
+            return "quiz_fail";
+        case EVENT_UNDO:
+            return "undo";
+        case EVENT_RESET:
+            return "reset";
+        default:
+            return "restore";
+        }
+    }
+
+    std::string recent_events_json(const std::list<HistoryRecord> &events)
+    {
+        std::string out = "[";
+        bool first = true;
+        for (const HistoryRecord &event : events)
+        {
+            if (!first)
+                out += ',';
+            first = false;
+            out += "{\"time\":" + std::to_string(event.timestamp) +
+                   ",\"ayah_id\":" + std::to_string(event.ayah_id) +
+                   ",\"event\":\"" + event_name(event.event_type) + "\"" +
+                   ",\"success\":" + (event.result == HistoryResult::Success ? "true" : "false") + "}";
+        }
+        return out + "]";
+    }
+
+    // One ayah row for sorting. Its progress is copied in.
+    struct AyahRow
+    {
+        uint16_t id;
+        uint8_t number;
+        AyahProgress progress;
+    };
+
+    // Ayat with no due time (not memorized or forgotten) sort last.
+    uint32_t due_key(const AyahRow &row)
+    {
+        return row.progress.due_minutes == 0 ? UINT32_MAX : row.progress.due_minutes;
+    }
+
+    // Memorized first, then Forgotten, then Not Memorized.
+    int status_rank(AyahStatus status)
+    {
+        switch (status)
+        {
+        case STATUS_MEMORIZED:
+            return 0;
+        case STATUS_FORGOTTEN:
+            return 1;
+        default:
+            return 2;
+        }
+    }
+
     void account_routes(httplib::Server &server, ServerState &state)
     {
         server.Get("/users/check", [&](const Request &req, Response &res)
                    {
-        const auto name = req.get_param_value("name");
-        if (!auth::valid_username(name, MAX_USERNAME_LEN)) {
-            return error(res, StatusCode::BadRequest_400, "Use a username between 1 and " +
-                         std::to_string(MAX_USERNAME_LEN - 1) + " bytes.");
-        }
+            const auto name = req.get_param_value("name");
+            if (!auth::valid_username(name, MAX_USERNAME_LEN))
+            {
+                return error(res, StatusCode::BadRequest_400, "Use a username between 1 and " +
+                             std::to_string(MAX_USERNAME_LEN - 1) + " bytes.");
+            }
 
-        std::shared_lock<std::shared_mutex> lock(state.mutex);
-        send_json(res, StatusCode::OK_200, is_username_taken(state, name) ?
-                            "{\"available\":false}" : "{\"available\":true}"); });
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            send_json(res, StatusCode::OK_200, is_username_taken(state, name)
+                          ? "{\"available\":false}" : "{\"available\":true}"); });
 
         server.Post("/signup", [&](const Request &req, Response &res)
                     {
-        MutationRequest mutation(MutationType::Signup);
-        std::string password;
-        if (!credentials(req, mutation.username, password) || !auth::valid_password(password)) {
-            return error(res, StatusCode::BadRequest_400,
-                         "Username must be 1 to 23 bytes and password 8 to 128 bytes.");
-        }
-
-        // Check the registration flag before the slow PBKDF2 hash.
-        {
-            std::shared_lock<std::shared_mutex> lock(state.mutex);
-            if (state.config.allow_registrations == ConfigFlag::Disabled) {
-                return error(res, StatusCode::Forbidden_403, "Registrations are currently closed.");
+            MutationRequest mutation(MutationType::Signup);
+            std::string password;
+            if (!credentials(req, mutation.username, password) || !auth::valid_password(password))
+            {
+                return error(res, StatusCode::BadRequest_400,
+                             "Username must be 1 to 23 bytes and password 8 to 128 bytes.");
             }
-        }
 
-        mutation.token = auth::make_token();
-        if (mutation.token.empty() ||
-            !auth::create_password(password, mutation.password_salt, mutation.password_hash)) {
-            return error(res, StatusCode::InternalServerError_500, "Could not create account credentials.");
-        }
-        dispatch(state, mutation, res); });
+            // Check the registration flag before the slow PBKDF2 hash.
+            {
+                std::shared_lock<std::shared_mutex> lock(state.mutex);
+                if (state.config.allow_registrations == ConfigFlag::Disabled)
+                {
+                    return error(res, StatusCode::Forbidden_403, "Registrations are currently closed.");
+                }
+            }
+
+            mutation.token = auth::make_token();
+            if (mutation.token.empty() ||
+                !auth::create_password(password, mutation.password_salt, mutation.password_hash))
+            {
+                return error(res, StatusCode::InternalServerError_500, "Could not create account credentials.");
+            }
+            dispatch(state, mutation, res); });
 
         server.Post("/login", [&](const Request &req, Response &res)
                     {
-        std::string username, password;
-        if (!credentials(req, username, password)) {
-            return error(res, StatusCode::BadRequest_400, "Enter a valid username and password.");
-        }
+            std::string username, password;
+            if (!credentials(req, username, password))
+            {
+                return error(res, StatusCode::BadRequest_400, "Enter a valid username and password.");
+            }
 
-        UserHeader account;
-        uint32_t id;
-        {
-            std::shared_lock<std::shared_mutex> lock(state.mutex);
-            const auto found = state.usernames.find(username);
-            if (found == state.usernames.end()) {
+            UserHeader account;
+            uint32_t id;
+            {
+                std::shared_lock<std::shared_mutex> lock(state.mutex);
+                const auto found = state.usernames.find(username);
+                if (found == state.usernames.end())
+                {
+                    return error(res, StatusCode::Unauthorized_401, "Invalid username or password.");
+                }
+                id = found->second;
+                account = state.users[id].header;
+            }
+            if (!auth::verify_password(password, account.password_salt, account.password_hash))
+            {
                 return error(res, StatusCode::Unauthorized_401, "Invalid username or password.");
             }
-            id = found->second;
-            account = state.users[id].header;
-        }
-        if (!auth::verify_password(password, account.password_salt, account.password_hash)) {
-            return error(res, StatusCode::Unauthorized_401, "Invalid username or password.");
-        }
 
-        const auto token = auth::make_token();
-        if (token.empty()) return error(res, StatusCode::InternalServerError_500, "Could not create a session.");
-        {
-            std::unique_lock<std::shared_mutex> lock(state.mutex);
-            if (!state.sessions.emplace(token, id).second) {
-                return error(res, StatusCode::ServiceUnavailable_503, "Please try logging in again.");
+            const auto token = auth::make_token();
+            if (token.empty())
+                return error(res, StatusCode::InternalServerError_500, "Could not create a session.");
+            {
+                std::unique_lock<std::shared_mutex> lock(state.mutex);
+                if (!state.sessions.emplace(token, id).second)
+                {
+                    return error(res, StatusCode::ServiceUnavailable_503, "Please try logging in again.");
+                }
             }
-        }
-        send_json(res, StatusCode::OK_200, "{\"student_id\":" + std::to_string(id) +
-                            ",\"token\":" + json::quote(token) +
-                            ",\"is_admin\":" + std::to_string(static_cast<unsigned>(account.is_admin)) + "}"); });
+            send_json(res, StatusCode::OK_200, "{\"student_id\":" + std::to_string(id) +
+                                ",\"token\":" + json::quote(token) +
+                                ",\"is_admin\":" + std::to_string(static_cast<unsigned>(account.is_admin)) + "}"); });
 
         server.Post("/logout", [&](const Request &req, Response &res)
                     {
-        MutationRequest mutation(MutationType::Logout);
-        mutation.token = bearer_token(req);
-        dispatch(state, mutation, res); });
+            MutationRequest mutation(MutationType::Logout);
+            mutation.token = bearer_token(req);
+            dispatch(state, mutation, res); });
     }
 
     void memorization_routes(httplib::Server &server, ServerState &state)
     {
         server.Get("/ayahs/:id", [&](const Request &req, Response &res)
                    {
-        const int id = parse_number(req.path_params.at("id"));
-        if (id < 0 || id >= static_cast<int>(state.ayahs.size())) {
-            return error(res, StatusCode::NotFound_404, "Ayah not found.");
-        }
+            const int id = parse_number(req.path_params.at("id"));
+            if (id < 0 || id >= static_cast<int>(state.ayahs.size()))
+                return error(res, StatusCode::NotFound_404, "Ayah not found.");
 
-        const auto& ayah = state.ayahs[id];
-        if (!req.has_header("Authorization")) {
-            return send_json(res, StatusCode::OK_200, ayah_json(ayah, nullptr));
-        }
+            const auto &ayah = state.ayahs[id];
+            if (!req.has_header("Authorization"))
+                return send_json(res, StatusCode::OK_200, ayah_json(ayah, nullptr));
 
-        std::shared_lock<std::shared_mutex> lock(state.mutex);
-        const auto user = student_id(state, req);
-        if (!user) return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
-        send_json(res, StatusCode::OK_200, ayah_json(ayah, &state.users[*user].progress[id])); });
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            const auto user = student_id(state, req);
+            if (!user)
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            send_json(res, StatusCode::OK_200, ayah_json(ayah, &state.users[*user].progress[id])); });
 
+        // Ayat of one Surah, sorted by number, due, accuracy or progress (merge sort).
         server.Get("/surahs/:number/ayahs", [&](const Request &req, Response &res)
                    {
-        const int surah = parse_number(req.path_params.at("number"));
-        if (surah < JUZ_AMMA_FIRST_SURAH || surah > JUZ_AMMA_LAST_SURAH) return error(res, StatusCode::NotFound_404, "Surah not found.");
-        if (req.has_param("sort") && req.get_param_value("sort") != "number") {
-            return error(res, StatusCode::BadRequest_400, "Use sort=number to list ayat in order.");
-        }
+            const int surah = parse_number(req.path_params.at("number"));
+            if (surah < JUZ_AMMA_FIRST_SURAH || surah > JUZ_AMMA_LAST_SURAH)
+                return error(res, StatusCode::NotFound_404, "Surah not found.");
 
-        std::shared_lock<std::shared_mutex> lock(state.mutex);
-        const auto user = student_id(state, req);
-        if (!user) return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            const std::string sort = req.has_param("sort") ? req.get_param_value("sort") : "number";
+            if (sort != "number" && sort != "due" && sort != "accuracy" && sort != "progress")
+                return error(res, StatusCode::BadRequest_400,
+                             "Use sort=number, due, accuracy or progress.");
 
-        const auto& progress = state.users[*user].progress;
-        const auto first = std::lower_bound(
-            state.ayahs.begin(), state.ayahs.end(), surah,
-            [](const AyahRecord& ayah, int number) { return ayah.surah_num < number; });
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            const auto user = student_id(state, req);
+            if (!user)
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
 
-        std::string body = "{\"ayahs\":[";
-        for (auto it = first; it != state.ayahs.end() && it->surah_num == surah; ++it) {
-            if (it != first) body += ',';
-            body += ayah_json(*it, &progress[it->global_id]);
-        }
-        send_json(res, StatusCode::OK_200, body + "]}"); });
+            const auto &progress = state.users[*user].progress;
+            const auto first = std::lower_bound(
+                state.ayahs.begin(), state.ayahs.end(), surah,
+                [](const AyahRecord &ayah, int number) { return ayah.surah_num < number; });
+
+            std::vector<AyahRow> rows;
+            for (auto it = first; it != state.ayahs.end() && it->surah_num == surah; ++it)
+                rows.push_back(AyahRow{it->global_id, it->ayah_num, progress[it->global_id]});
+
+            if (sort == "number")
+                merge_sort(rows, [](const AyahRow &a, const AyahRow &b) { return a.number < b.number; });
+            else if (sort == "due")
+                merge_sort(rows, [](const AyahRow &a, const AyahRow &b) { return due_key(a) < due_key(b); });
+            else if (sort == "accuracy")
+                merge_sort(rows, [](const AyahRow &a, const AyahRow &b)
+                           { return a.progress.fail_count < b.progress.fail_count; });
+            else
+                merge_sort(rows, [](const AyahRow &a, const AyahRow &b)
+                           { return status_rank(a.progress.status) < status_rank(b.progress.status); });
+
+            std::string body = "{\"ayahs\":[";
+            bool first_row = true;
+            for (const AyahRow &row : rows)
+            {
+                if (!first_row)
+                    body += ',';
+                first_row = false;
+                body += ayah_json(state.ayahs[row.id], &row.progress);
+            }
+            send_json(res, StatusCode::OK_200, body + "]}"); });
 
         server.Post("/ayahs/:id/memorize", [&](const Request &req, Response &res)
                     {
-        const int id = parse_number(req.path_params.at("id"));
-        if (id < 0 || id >= static_cast<int>(state.ayahs.size())) {
-            return error(res, StatusCode::NotFound_404, "Ayah not found.");
-        }
+            const int id = parse_number(req.path_params.at("id"));
+            if (id < 0 || id >= static_cast<int>(state.ayahs.size()))
+                return error(res, StatusCode::NotFound_404, "Ayah not found.");
 
-        MutationRequest mutation(MutationType::Memorize);
-        mutation.token = bearer_token(req);
-        if (mutation.token.empty()) return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
-        mutation.ayah_id = static_cast<uint16_t>(id);
-        dispatch(state, mutation, res); });
+            MutationRequest mutation(MutationType::Memorize);
+            mutation.token = bearer_token(req);
+            if (mutation.token.empty())
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            mutation.ayah_id = static_cast<uint16_t>(id);
+            dispatch(state, mutation, res); });
+
+        // Bulk reset of one Surah to Not Memorized (DFS in the worker).
+        server.Post("/surahs/:number/reset", [&](const Request &req, Response &res)
+                    {
+            const int surah = parse_number(req.path_params.at("number"));
+            if (surah < JUZ_AMMA_FIRST_SURAH || surah > JUZ_AMMA_LAST_SURAH)
+                return error(res, StatusCode::NotFound_404, "Surah not found.");
+
+            MutationRequest mutation(MutationType::ResetSurah);
+            mutation.token = bearer_token(req);
+            if (mutation.token.empty())
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            mutation.surah = static_cast<uint16_t>(surah);
+            dispatch(state, mutation, res); });
 
         server.Get("/progress", [&](const Request &req, Response &res)
                    {
-        std::shared_lock<std::shared_mutex> lock(state.mutex);
-        const auto id = student_id(state, req);
-        if (!id) return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            const auto id = student_id(state, req);
+            if (!id)
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
 
-        const auto& user = state.users[*id];
-        unsigned counts[AYAH_STATUS_COUNT]{};
-        for (const auto& ayah : user.progress) ++counts[ayah.status];
-        send_json(res, StatusCode::OK_200, "{\"memorized\":" + std::to_string(counts[STATUS_MEMORIZED]) +
-                            ",\"forgotten\":" + std::to_string(counts[STATUS_FORGOTTEN]) +
-                            ",\"not_memorized\":" + std::to_string(counts[STATUS_NOT_MEMORIZED]) +
-                            ",\"points\":" + std::to_string(user.header.points) + "}"); });
+            const auto &user = state.users[*id];
+            unsigned counts[AYAH_STATUS_COUNT]{};
+            for (const auto &ayah : user.progress)
+                ++counts[ayah.status];
+
+            send_json(res, StatusCode::OK_200,
+                "{\"memorized\":" + std::to_string(counts[STATUS_MEMORIZED]) +
+                ",\"forgotten\":" + std::to_string(counts[STATUS_FORGOTTEN]) +
+                ",\"not_memorized\":" + std::to_string(counts[STATUS_NOT_MEMORIZED]) +
+                ",\"points\":" + std::to_string(user.header.points) +
+                ",\"recent_events\":" + recent_events_json(state.runtime[*id].recent) + "}"); });
     }
 
     void revision_routes(httplib::Server &server, ServerState &state)
     {
         server.Get("/revisions/next", [&](const Request &req, Response &res)
                    {
-        // Only in-memory state changes here (stale-entry cleanup and the open quiz),
-        // so this is answered directly and nothing is queued for disk.
-        std::unique_lock<std::shared_mutex> lock(state.mutex);
-        const auto id = student_id(state, req);
-        if (!id) return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            // Only in-memory state changes here (stale-entry cleanup and the open quiz),
+            // so this is answered directly and nothing is queued for disk.
+            std::unique_lock<std::shared_mutex> lock(state.mutex);
+            const auto id = student_id(state, req);
+            if (!id)
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
 
-        auto& user = state.users[*id];
-        auto& runtime = state.runtime[*id];
-        discard_stale(user, runtime.revisions);
+            auto &user = state.users[*id];
+            auto &runtime = state.runtime[*id];
+            discard_stale(user, runtime.revisions);
 
-        if (runtime.revisions.empty() || runtime.revisions.top().due_minutes > now_minutes()) {
-            runtime.quiz_ayah = -1;
-            runtime.quiz_blank = -1;
-            return send_json(res, StatusCode::OK_200,
-                             "{\"revision\":null,\"message\":\"No revisions due right now.\"}");
-        }
+            if (runtime.revisions.empty() || runtime.revisions.top().due_minutes > now_minutes())
+            {
+                runtime.quiz_ayah = -1;
+                runtime.quiz_blank = -1;
+                return send_json(res, StatusCode::OK_200,
+                                 "{\"revision\":null,\"message\":\"No revisions due right now.\"}");
+            }
 
-        const uint16_t ayah_id = runtime.revisions.top().ayah_id;
-        const AyahRecord& ayah = state.ayahs[ayah_id];
-        const std::string_view display(ayah.text);
+            const uint16_t ayah_id = runtime.revisions.top().ayah_id;
+            const AyahRecord &ayah = state.ayahs[ayah_id];
+            const std::string_view display(ayah.text);
 
-        const std::size_t choices = answerable_positions(display).size();
-        if (choices == 0) return error(res, StatusCode::InternalServerError_500, "Ayah has no words.");
+            const std::size_t choices = answerable_positions(display).size();
+            if (choices == 0)
+                return error(res, StatusCode::InternalServerError_500, "Ayah has no words.");
 
-        // The hidden word is chosen here and never sent to the browser.
-        const std::size_t blank = random_index(choices);
-        runtime.quiz_ayah = ayah_id;
-        runtime.quiz_blank = static_cast<int>(blank);
+            // The hidden word is chosen here and never sent to the browser.
+            const std::size_t blank = random_index(choices);
+            runtime.quiz_ayah = ayah_id;
+            runtime.quiz_blank = static_cast<int>(blank);
 
-        send_json(res, StatusCode::OK_200,
-                  "{\"revision\":{\"id\":" + std::to_string(ayah_id) +
-                  ",\"surah\":" + std::to_string(ayah.surah_num) +
-                  ",\"ayah_number\":" + std::to_string(ayah.ayah_num) +
-                  ",\"masked_text\":" + json::quote(masked_text(display, blank)) + "}}"); });
+            send_json(res, StatusCode::OK_200,
+                      "{\"revision\":{\"id\":" + std::to_string(ayah_id) +
+                      ",\"surah\":" + std::to_string(ayah.surah_num) +
+                      ",\"ayah_number\":" + std::to_string(ayah.ayah_num) +
+                      ",\"masked_text\":" + json::quote(masked_text(display, blank)) + "}}"); });
 
         server.Post("/revisions/:id/answer", [&](const Request &req, Response &res)
                     {
-        const int id = parse_number(req.path_params.at("id"));
-        if (id < 0 || id >= static_cast<int>(state.ayahs.size())) {
-            return error(res, StatusCode::NotFound_404, "Ayah not found.");
-        }
+            const int id = parse_number(req.path_params.at("id"));
+            if (id < 0 || id >= static_cast<int>(state.ayahs.size()))
+                return error(res, StatusCode::NotFound_404, "Ayah not found.");
 
-        MutationRequest mutation(MutationType::Answer);
-        mutation.token = bearer_token(req);
-        mutation.ayah_id = static_cast<uint16_t>(id);
-        mutation.answer = req.get_param_value("answer");   // form-encoded body
-        if (mutation.answer.empty() || mutation.answer.size() > 128) {
-            return error(res, StatusCode::BadRequest_400, "Type the missing word first.");
-        }
-        dispatch(state, mutation, res); });
+            MutationRequest mutation(MutationType::Answer);
+            mutation.token = bearer_token(req);
+            mutation.ayah_id = static_cast<uint16_t>(id);
+            mutation.answer = req.get_param_value("answer"); // form-encoded body
+            if (mutation.answer.empty() || mutation.answer.size() > 128)
+                return error(res, StatusCode::BadRequest_400, "Type the missing word first.");
+            dispatch(state, mutation, res); });
 
         server.Post("/undo", [&](const Request &req, Response &res)
                     {
-        MutationRequest mutation(MutationType::Undo);
-        mutation.token = bearer_token(req);
-        dispatch(state, mutation, res); });
+            MutationRequest mutation(MutationType::Undo);
+            mutation.token = bearer_token(req);
+            dispatch(state, mutation, res); });
     }
 
     void admin_routes(httplib::Server &server, ServerState &state)
     {
         server.Get("/admin/config", [&](const Request &req, Response &res)
                    {
-        std::shared_lock<std::shared_mutex> lock(state.mutex);
-        const auto id = student_id(state, req);
-        if (!id) return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
-        if (state.users[*id].header.is_admin != UserRole::Admin) {
-            return error(res, StatusCode::Forbidden_403, "Only admins can view settings.");
-        }
-
-        uint64_t memorized = 0;
-        for (const auto& user : state.users) {
-            for (const auto& progress : user.progress) {
-                if (progress.status == STATUS_MEMORIZED) ++memorized;
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            const auto id = student_id(state, req);
+            if (!id)
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            if (state.users[*id].header.is_admin != UserRole::Admin)
+            {
+                return error(res, StatusCode::Forbidden_403, "Only admins can view settings.");
             }
-        }
 
-        const auto& c = state.config;
-        const std::string config = json_object({
-            {"max_submissions_per_window", c.max_submissions_per_window},
-            {"window_duration_seconds", c.window_duration_seconds},
-            {"points_per_new_ayah", c.points_per_new_ayah},
-            {"points_per_revision", c.points_per_revision},
-            {"weak_ayah_priority_boost", c.weak_ayah_priority_boost},
-            {"interval_1", c.revision_intervals_days[0]},
-            {"interval_2", c.revision_intervals_days[1]},
-            {"interval_3", c.revision_intervals_days[2]},
-            {"interval_4", c.revision_intervals_days[3]},
-            {"interval_5", c.revision_intervals_days[4]},
-            {"allow_registrations", static_cast<uint64_t>(c.allow_registrations)},
-            {"system_lock_mode", static_cast<uint64_t>(c.system_lock_mode)}
-        });
+            uint64_t memorized = 0;
+            for (const auto &user : state.users)
+            {
+                for (const auto &progress : user.progress)
+                {
+                    if (progress.status == STATUS_MEMORIZED)
+                        ++memorized;
+                }
+            }
 
-        // Snapshot count is added in week 15.
-        const std::string stats = json_object({
-            {"students", state.users.size()},
-            {"memorized", memorized},
-            {"revision_queue", memorized},
-            {"snapshots", 0}
-        });
+            const auto &c = state.config;
+            const std::string config = json_object({
+                {"max_submissions_per_window", c.max_submissions_per_window},
+                {"window_duration_seconds", c.window_duration_seconds},
+                {"points_per_new_ayah", c.points_per_new_ayah},
+                {"points_per_revision", c.points_per_revision},
+                {"weak_ayah_priority_boost", c.weak_ayah_priority_boost},
+                {"interval_1", c.revision_intervals_days[0]},
+                {"interval_2", c.revision_intervals_days[1]},
+                {"interval_3", c.revision_intervals_days[2]},
+                {"interval_4", c.revision_intervals_days[3]},
+                {"interval_5", c.revision_intervals_days[4]},
+                {"allow_registrations", static_cast<uint64_t>(c.allow_registrations)},
+                {"system_lock_mode", static_cast<uint64_t>(c.system_lock_mode)}
+            });
 
-        send_json(res, StatusCode::OK_200, "{\"config\":" + config + ",\"stats\":" + stats + "}"); });
+            // Snapshot count is added with the Huffman snapshot work.
+            const std::string stats = json_object({
+                {"students", state.users.size()},
+                {"memorized", memorized},
+                {"revision_queue", memorized},
+                {"snapshots", 0}
+            });
+
+            send_json(res, StatusCode::OK_200, "{\"config\":" + config + ",\"stats\":" + stats + "}"); });
 
         server.Put("/admin/config", [&](const Request &req, Response &res)
                    {
-        SystemConfig next{};
-        if (!read_settings(req, next)) {
-            return error(res, StatusCode::BadRequest_400,
-                         "Every setting must be a whole number in its allowed range.");
-        }
+            SystemConfig next{};
+            if (!read_settings(req, next))
+            {
+                return error(res, StatusCode::BadRequest_400,
+                             "Every setting must be a whole number in its allowed range.");
+            }
 
-        MutationRequest mutation(MutationType::UpdateConfig);
-        mutation.token = bearer_token(req);
-        mutation.config = next;
-        dispatch(state, mutation, res); });
+            MutationRequest mutation(MutationType::UpdateConfig);
+            mutation.token = bearer_token(req);
+            mutation.config = next;
+            dispatch(state, mutation, res); });
     }
 
     void leaderboard_routes(httplib::Server &server, ServerState &state)
     {
         server.Get("/leaderboard", [&](const Request &req, Response &res)
                    {
-        std::shared_lock<std::shared_mutex> lock(state.mutex);
-        if (!student_id(state, req)) {
-            return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
-        }
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            if (!student_id(state, req))
+            {
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            }
 
-        std::string body = "{\"leaders\":[";
-        std::size_t rank = 0;
-        for (const auto& row : state.leaderboard) {
-            if (rank == LEADERBOARD_SIZE) break;
-            ++rank;
-            if (rank > 1) body += ',';
-            body += "{\"rank\":" + std::to_string(rank) +
-                    ",\"username\":" + json::quote(row.username) +
-                    ",\"points\":" + std::to_string(row.points) + "}";
-        }
-        send_json(res, StatusCode::OK_200, body + "]}"); });
+            std::string body = "{\"leaders\":[";
+            std::size_t rank = 0;
+            for (const auto &row : state.leaderboard)
+            {
+                if (rank == LEADERBOARD_SIZE)
+                    break;
+                ++rank;
+                if (rank > 1)
+                    body += ',';
+                body += "{\"rank\":" + std::to_string(rank) +
+                        ",\"username\":" + json::quote(row.username) +
+                        ",\"points\":" + std::to_string(row.points) + "}";
+            }
+            send_json(res, StatusCode::OK_200, body + "]}"); });
     }
 
+    // Skip list range query over history, filtered to the signed-in student.
     void history_routes(httplib::Server &server, ServerState &state)
     {
         server.Get("/history", [&](const Request &req, Response &res)
                    {
-        std::shared_lock<std::shared_mutex> lock(state.mutex);
-        const auto id = student_id(state, req);
-        if (!id) return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            const auto id = student_id(state, req);
+            if (!id)
+                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
 
-        uint64_t from = 0;
-        uint64_t to = UINT64_MAX;
-        if (req.has_param("from") && !parse_u64(req.get_param_value("from"), from))
-            return error(res, StatusCode::BadRequest_400, "from must be a whole number of seconds.");
-        if (req.has_param("to") && !parse_u64(req.get_param_value("to"), to))
-            return error(res, StatusCode::BadRequest_400, "to must be a whole number of seconds.");
+            uint64_t from = 0;
+            uint64_t to = UINT64_MAX;
+            if (req.has_param("from") && !parse_u64(req.get_param_value("from"), from))
+                return error(res, StatusCode::BadRequest_400, "from must be a whole number of seconds.");
+            if (req.has_param("to") && !parse_u64(req.get_param_value("to"), to))
+                return error(res, StatusCode::BadRequest_400, "to must be a whole number of seconds.");
 
-        std::string body = "{\"history\":[";
+            std::string body = "{\"history\":[";
+            bool first = true;
+            for (const HistoryRecord &record : state.history.range(from, to))
+            {
+                if (record.student_id != *id)
+                    continue;
+                if (!first)
+                    body += ',';
+                first = false;
+                body += "{\"timestamp\":" + std::to_string(record.timestamp) +
+                        ",\"ayah_id\":" + std::to_string(record.ayah_id) +
+                        ",\"event_type\":" + std::to_string(static_cast<unsigned>(record.event_type)) +
+                        ",\"result\":" + std::to_string(static_cast<unsigned>(record.result)) +
+                        ",\"interval_days\":" + std::to_string(record.interval_days) + "}";
+            }
+            send_json(res, StatusCode::OK_200, body + "]}"); });
+    }
+
+    void write_syllabus_node(const SyllabusNode *node, std::string &out)
+    {
+        out += "{\"name\":" + json::quote(node->name);
+        out += ",\"kind\":\"";
+        if (node->kind == SyllabusNode::ROOT)
+            out += "root";
+        else if (node->kind == SyllabusNode::SURAH)
+            out += "surah";
+        else
+            out += "ayah";
+        out += "\",\"number\":" + std::to_string(node->number);
+
+        if (node->kind == SyllabusNode::AYAH)
+            out += ",\"id\":" + std::to_string(node->ayah_id);
+
+        out += ",\"children\":[";
         bool first = true;
-        for (const auto &record : state.history.range(from, to)) {
-            if (record.student_id != *id) continue; // only this student's attempts
-            if (!first) body += ',';
+        for (const SyllabusNode *child = node->first_child; child; child = child->next_sibling)
+        {
+            if (!first)
+                out += ',';
             first = false;
-            body += "{\"timestamp\":" + std::to_string(record.timestamp) +
-                    ",\"ayah_id\":" + std::to_string(record.ayah_id) +
-                    ",\"event_type\":" + std::to_string(static_cast<unsigned>(record.event_type)) +
-                    ",\"result\":" + std::to_string(static_cast<unsigned>(record.result)) +
-                    ",\"interval_days\":" + std::to_string(record.interval_days) + "}";
+            write_syllabus_node(child, out);
         }
-        send_json(res, StatusCode::OK_200, body + "]}"); });
+        out += "]}";
+    }
+
+    void syllabus_routes(httplib::Server &server, ServerState &state)
+    {
+        // The syllabus is the same for every student and holds no personal
+        // data, so no sign-in is required.
+        server.Get("/syllabus", [&](const Request &, Response &res)
+                   {
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            std::string body;
+            write_syllabus_node(state.syllabus.root(), body);
+            send_json(res, StatusCode::OK_200, body); });
     }
 
     // Rebuilds in-memory structures from the binary files at start-up.
@@ -488,26 +778,18 @@ namespace
         if (!state.storage.init(state.config, state.ayahs, state.users))
             return false;
 
-        // Rebuild the history skip list from history.log.
-        std::vector<HistoryRecord> history;
-        if (!state.storage.load_history(history))
-            return false;
-        for (const auto &record : history)
-            state.history.insert(record.timestamp, record);
-
+        // Accounts: username lookup, Bloom filter, and leaderboard.
         for (const auto &user : state.users)
         {
             const uint32_t id = user.header.student_id;
             const std::string name(user.header.username);
-
             if (!state.usernames.emplace(name, id).second)
                 return false;
-
-            state.username_filter.add(name); // Rebuild the Bloom filter from users.bin.
+            state.username_filter.add(name);
             state.leaderboard.insert(RankKey{user.header.points, name});
         }
 
-        // Rebuild each student's revision heap from the saved progress.
+        // Each student's revision heap, rebuilt from the saved progress.
         state.runtime.resize(state.users.size());
         for (std::size_t id = 0; id < state.users.size(); ++id)
         {
@@ -519,6 +801,27 @@ namespace
                     state.runtime[id].revisions.push(
                         RevisionEntry{progress.due_minutes, static_cast<uint16_t>(ayah)});
                 }
+            }
+        }
+
+        // History: rebuild the skip list, and each student's recent-events list.
+        // Records are read in the order they were written, so push_front leaves
+        // the newest events first. RECENT_LIMIT must match the worker's limit.
+        std::vector<HistoryRecord> history;
+        if (!state.storage.load_history(history))
+            return false;
+
+        constexpr std::size_t RECENT_LIMIT = 20;
+        for (const HistoryRecord &record : history)
+        {
+            state.history.insert(record.timestamp, record);
+
+            if (record.student_id < state.runtime.size())
+            {
+                auto &recent = state.runtime[record.student_id].recent;
+                recent.push_front(record);
+                if (recent.size() > RECENT_LIMIT)
+                    recent.pop_back();
             }
         }
         return true;
@@ -545,11 +848,15 @@ int main(int argc, char *argv[])
             return 1;
         }
 
+        state.syllabus.build(state.ayahs, SURAH_NAMES);
+        state.surah_search.build(SURAH_NAMES);
+
         httplib::Server server;
         server.set_payload_max_length(MAX_HTTP_BODY_BYTES);
         server.set_error_handler([](const Request &, Response &response)
                                  {
-            if (response.body.empty()) error(response, response.status, "Request could not be completed."); });
+            if (response.body.empty())
+                error(response, response.status, "Request could not be completed."); });
         if (!server.set_mount_point("/", frontend_dir))
         {
             std::cerr << "Could not open the frontend directory " << frontend_dir << ".\n";
@@ -565,12 +872,18 @@ int main(int argc, char *argv[])
             server.Options(".*", [](const Request &, Response &res)
                            { res.status = StatusCode::NoContent_204; });
         }
+
+        // Order matters: httplib uses the first matching route, so
+        // navigation_routes (which has "/ayahs/nearest") must come before
+        // memorization_routes (which has "/ayahs/:id").
         account_routes(server, state);
+        navigation_routes(server, state);
         memorization_routes(server, state);
         revision_routes(server, state);
         admin_routes(server, state);
         leaderboard_routes(server, state);
         history_routes(server, state);
+        syllabus_routes(server, state);
 
         const char *host = std::getenv("HIFZHUB_BIND_HOST");
         if (!host || !*host)
@@ -583,6 +896,7 @@ int main(int argc, char *argv[])
 
         std::thread worker(run_worker, std::ref(state));
         std::cout << "HifzHub is running at http://" << host << ':' << port << std::endl;
+
         // The HTTP listener drains its handlers before the queue is stopped.
         bool served = false;
         try

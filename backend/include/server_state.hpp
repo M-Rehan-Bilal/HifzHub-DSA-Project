@@ -3,8 +3,10 @@
 #include "bloom_filter.hpp"
 #include "request_queue.hpp"
 #include "revision.hpp"
-#include "storage.hpp"
 #include "skip_list.hpp"
+#include "storage.hpp"
+#include "surah_search.hpp"
+#include "syllabus.hpp"
 
 #include <set>
 #include <shared_mutex>
@@ -47,14 +49,19 @@ struct ServerState
 
     SystemConfig config;
     std::vector<AyahRecord> ayahs;
-    std::vector<UserDiskRecord> users;                   // users[student_id].progress[ayah_id]
-    std::vector<StudentRuntime> runtime;                 // Parallel to users: revision heap, undo stack, open quiz.
+    std::vector<UserDiskRecord> users; // users[student_id].progress[ayah_id]
+    Syllabus syllabus;
+    SurahSearch surah_search;
+    std::vector<StudentRuntime> runtime; // Parallel to users: revision heap, undo stack, open quiz, recent events.
+
     std::unordered_map<std::string, uint32_t> usernames; // Username -> student id (exact answer).
     BloomFilter username_filter;                         // Fast "not taken" check in front of usernames.
     std::unordered_map<std::string, uint32_t> sessions;
-    SkipList<uint64_t, HistoryRecord> history; // All events, sorted by time. Guarded by mutex.
+
     Leaderboard leaderboard;                   // Ranking by points, kept in step with users.
-    std::shared_mutex mutex;                   // Protects maps, vectors, filter and in-memory runtime state.
+    SkipList<uint64_t, HistoryRecord> history; // Every event, sorted by timestamp.
+
+    std::shared_mutex mutex; // Protects maps, vectors, filter, history and in-memory runtime state.
     RequestQueue queue;
     BinaryStorage storage;
     bool storage_failed = false; // Checked by the worker before accepting another disk write.
