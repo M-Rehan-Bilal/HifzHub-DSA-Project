@@ -1,123 +1,650 @@
 <!DOCTYPE html>
+
 <html lang="en">
+
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="hifzhub-api" content="">
-    <title>HifzHub - Admin</title>
-    <link rel="stylesheet" href="style.css">
+    <meta charset="utf-8" />
+    <meta content="width=device-width, initial-scale=1.0, viewport-fit=cover" name="viewport" />
+    <meta content="dark light" name="color-scheme" />
+    <meta content="#0a110e" name="theme-color" />
+    <meta content="" name="hifzhub-api" />
+    <title>HifzHub · Admin control panel</title>
+    <!-- Loaded first so the saved theme is applied before the first paint -->
+    <script src="theme.js"></script>
+    <link href="https://fonts.googleapis.com" rel="preconnect" />
+    <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect" />
+    <link
+        href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&amp;family=Inter:wght@400;500;600;700;800&amp;display=swap"
+        rel="stylesheet" />
+    <link href="style.css" rel="stylesheet" />
+    <link href="admin.css" rel="stylesheet" />
 </head>
-<body>
 
-    <header class="navbar">
-        <div class="brand"><span>HifzHub Admin</span></div>
+<body class="admin-body">
+    <a class="skip-link" href="#admin-main">Skip to content</a>
+    <!-- ================= TOP BAR ================= -->
+    <header class="topbar admin-topbar">
+        <div class="brand">
+            <span aria-hidden="true" class="brand-mark sm">
+                <svg viewbox="0 0 64 64">
+                    <path d="M40 6a26 26 0 1 0 18 40A22 22 0 0 1 40 6z"></path>
+                </svg>
+            </span>
+            <span class="brand-name">HifzHub</span>
+            <span class="admin-tag">Admin</span>
+        </div>
+        <div class="topbar-end">
+            <a class="btn btn-ghost btn-sm" href="index.html">Student app</a>
+            <span class="whoami" hidden="" id="admin-whoami"></span>
+            <button class="btn btn-ghost btn-sm" hidden="" id="admin-logout" type="button">Log out</button>
+            <button aria-checked="false" aria-label="Light mode" class="theme-switch" data-theme-toggle="" role="switch"
+                title="Switch to light mode" type="button">
+                <span aria-hidden="true" class="ts-knob">
+                    <svg class="ico-moon" viewbox="0 0 24 24">
+                        <path d="M20.2 14.6A8.5 8.5 0 0 1 9.4 3.8a8.5 8.5 0 1 0 10.8 10.8z"></path>
+                    </svg>
+                    <svg class="ico-sun" viewbox="0 0 24 24">
+                        <circle cx="12" cy="12" r="4.2"></circle>
+                        <path
+                            d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6">
+                        </path>
+                    </svg>
+                </span>
+            </button>
+        </div>
     </header>
-
-    <main class="dashboard">
-
-        <!-- LOGIN -->
-        <section id="login-panel" class="content-card">
-            <div class="section-heading"><h2>Admin Login</h2></div>
-            <form id="login-form" class="surah-controls">
-                <label for="admin-username">Username</label>
-                <input id="admin-username" type="text" autocomplete="username" required>
-                <label for="admin-password">Password</label>
-                <input id="admin-password" type="password" autocomplete="current-password" required>
-                <button class="primary-btn" type="submit">Login</button>
+    <main class="app-main" id="admin-main" tabindex="-1">
+        <!-- ================= SIGN IN ================= -->
+        <div class="auth-view auth-inline" id="login-view">
+            <form class="card auth-card admin-login" id="admin-login" novalidate="">
+                <div aria-hidden="true" class="brand-mark">
+                    <svg viewbox="0 0 64 64">
+                        <path d="M40 6a26 26 0 1 0 18 40A22 22 0 0 1 40 6z"></path>
+                    </svg>
+                </div>
+                <p class="eyebrow">Admin area</p>
+                <h1>Sign in to the control panel</h1>
+                <p class="tagline">Only admin accounts can change the rules.</p>
+                <div class="field">
+                    <label for="admin-username">Username</label>
+                    <input autocomplete="username" id="admin-username" maxlength="23"
+                        placeholder="Administrator username" />
+                </div>
+                <div class="field">
+                    <label for="admin-password">Password</label>
+                    <input autocomplete="current-password" id="admin-password" maxlength="128"
+                        placeholder="Your password" type="password" />
+                </div>
+                <button class="btn btn-primary btn-block" id="admin-submit" type="submit">Sign in</button>
+                <p aria-live="polite" class="notice" id="login-message" role="status"></p>
             </form>
-            <p id="login-message" class="message" role="status"></p>
-        </section>
-
-        <div id="panel" class="hidden">
-
-            <!-- LIVE VIEW -->
-            <section class="content-card">
-                <div class="section-heading"><h2>Live Status</h2></div>
-                <div class="stats-grid">
-                    <div class="stat-card">
-                        <span class="stat-label">Students</span>
-                        <h2 id="stat-students">–</h2>
-                    </div>
-                    <div class="stat-card">
-                        <span class="stat-label">Ayat Memorized</span>
-                        <h2 id="stat-memorized">–</h2>
-                    </div>
-                    <div class="stat-card">
-                        <span class="stat-label">Revision Queue</span>
-                        <h2 id="stat-queue">–</h2>
-                    </div>
-                    <div class="stat-card">
-                        <span class="stat-label">Snapshots Saved</span>
-                        <h2 id="stat-snapshots">–</h2>
-                    </div>
+        </div>
+        <!-- ================= CONTROL PANEL ================= -->
+        <div hidden="" id="admin-view">
+            <aside class="admin-sidebar">
+                <p class="nav-caption">ADMIN WORKSPACE</p>
+                <nav aria-label="Admin sections" class="admin-nav"><button class="admin-nav-btn" data-section="overview"
+                        type="button"><svg aria-hidden="true" class="nav-icon" viewbox="0 0 24 24">
+                            <rect height="7" rx="1" width="7" x="3" y="3"></rect>
+                            <rect height="7" rx="1" width="7" x="14" y="3"></rect>
+                            <rect height="7" rx="1" width="7" x="3" y="14"></rect>
+                            <rect height="7" rx="1" width="7" x="14" y="14"></rect>
+                        </svg><span>Overview</span><span class="nav-change" hidden=""></span></button><button
+                        class="admin-nav-btn" data-section="quiz" type="button"><svg aria-hidden="true" class="nav-icon"
+                            viewbox="0 0 24 24">
+                            <rect height="17" rx="2" width="14" x="5" y="4"></rect>
+                            <path d="M9 4V2h6v2M9 10h6m-6 4h6m-6 4h4"></path>
+                        </svg><span>Quiz &amp; rewards</span><span class="nav-change" hidden=""></span></button><button
+                        class="admin-nav-btn" data-section="revision" type="button"><svg aria-hidden="true"
+                            class="nav-icon" viewbox="0 0 24 24">
+                            <circle cx="12" cy="12" r="9"></circle>
+                            <path d="M12 7v5l3 2"></path>
+                        </svg><span>Revision rules</span><span class="nav-change" hidden=""></span></button><button
+                        class="admin-nav-btn" data-section="system" type="button"><svg aria-hidden="true"
+                            class="nav-icon" viewbox="0 0 24 24">
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 12l2 2 4-4"></path>
+                        </svg><span>System access</span><span class="nav-change" hidden=""></span></button></nav>
+                <div class="admin-sidebar-note"><strong>Configuration</strong>
+                    <p class="muted small">Saved rules are applied by the server. Existing due dates are not
+                        recalculated.</p>
                 </div>
-            </section>
-
-            <!-- CONTROL PANEL -->
-            <section class="content-card">
-                <div class="section-heading">
-                    <h2>Control Panel</h2>
-                    <p>Changes apply to the next request. No restart needed.</p>
+            </aside>
+            <div class="admin-workspace">
+                <section class="admin-hero">
+                    <div>
+                        <p class="eyebrow">Control panel</p>
+                        <h1 id="admin-page-title">Dashboard overview</h1>
+                        <p class="muted" id="admin-page-description">Monitor learning activity and manage platform
+                            rules.</p>
+                    </div>
+                    <div class="hero-meta">
+                        <span class="live" id="live-status" role="status"><span aria-hidden="true"
+                                class="live-dot"></span><span id="live-text">Connecting</span></span>
+                        <span class="muted small" id="updated-at"></span>
+                        <button class="btn btn-ghost btn-sm" id="refresh-btn" type="button">Refresh</button>
+                    </div>
+                </section>
+                <div class="banner is-danger" hidden="" id="lock-banner" role="alert">
+                    <span aria-hidden="true" class="banner-icon">
+                        <svg class="ico" viewbox="0 0 24 24">
+                            <path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z">
+                            </path>
+                            <path d="M12 9v4M12 17h.01"></path>
+                        </svg>
+                    </span>
+                    <div>
+                        <strong>Maintenance mode is on</strong>
+                        <p>Student progress changes are restricted. Manage this in System access.</p>
+                    </div>
+                    <button class="btn btn-ghost btn-sm" data-open="system" type="button">Review</button>
                 </div>
+                <div class="banner" hidden="" id="ladder-banner" role="alert">
+                    <span aria-hidden="true" class="banner-icon">
+                        <svg class="ico" viewbox="0 0 24 24">
+                            <path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z">
+                            </path>
+                            <path d="M12 9v4M12 17h.01"></path>
+                        </svg>
+                    </span>
+                    <div>
+                        <strong>A revision step needs attention</strong>
+                        <p id="ladder-banner-text"></p>
+                    </div>
+                    <button class="btn btn-ghost btn-sm" data-open="revision" type="button">Review</button>
+                </div>
+                <!-- Heading and live status -->
+                <!-- Stats -->
+                <section data-admin-panel="overview" id="admin-overview">
+                    <section aria-label="Live status" class="stats">
+                        <div class="stat stat-rich">
+                            <span aria-hidden="true" class="stat-icon">
+                                <svg class="ico" viewbox="0 0 24 24">
+                                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                                    <circle cx="9" cy="7" r="4"></circle>
+                                    <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"></path>
+                                </svg>
+                            </span>
+                            <div>
+                                <span class="stat-label">Accounts</span>
+                                <strong class="stat-value" id="stat-students">–</strong>
+                                <span class="stat-sub">All registered users</span>
+                            </div>
+                        </div>
+                        <div class="stat stat-rich">
+                            <span aria-hidden="true" class="stat-icon">
+                                <svg class="ico" viewbox="0 0 24 24">
+                                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                                    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+                                </svg>
+                            </span>
+                            <div>
+                                <span class="stat-label">Ayat memorized</span>
+                                <strong class="stat-value" id="stat-memorized">–</strong>
+                                <span class="stat-sub">Across all students</span>
+                            </div>
+                        </div>
+                        <div class="stat stat-rich">
+                            <span aria-hidden="true" class="stat-icon">
+                                <svg class="ico" viewbox="0 0 24 24">
+                                    <circle cx="12" cy="12" r="9"></circle>
+                                    <path d="M12 7v5l3 2"></path>
+                                </svg>
+                            </span>
+                            <div>
+                                <span class="stat-label">Scheduled revisions</span>
+                                <strong class="stat-value" id="stat-queue">–</strong>
+                                <span class="stat-sub">Revisions scheduled</span>
+                            </div>
+                        </div>
+                        <div class="stat stat-rich">
+                            <span aria-hidden="true" class="stat-icon">
+                                <svg class="ico" viewbox="0 0 24 24">
+                                    <rect height="5" rx="1" width="18" x="3" y="4"></rect>
+                                    <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"></path>
+                                </svg>
+                            </span>
+                            <div>
+                                <span class="stat-label">Backups</span>
+                                <strong class="stat-value" id="stat-snapshots">–</strong>
+                                <span class="stat-sub">Count not implemented</span>
+                            </div>
+                        </div>
+                    </section>
+                    <div class="overview-grid">
+                        <article class="card overview-card">
+                            <div class="overview-head">
+                                <div>
+                                    <h2>Revision schedule</h2>
+                                    <p class="muted small">Saved intervals, before priority boosts</p>
+                                </div><button class="text-link" data-open="revision" type="button">Edit rules →</button>
+                            </div>
+                            <ol class="timeline" id="overview-ladder"></ol>
+                            <p class="muted small">Mistakes bring the next revision forward. Minimum delay: 1 hour.</p>
+                        </article>
+                        <article class="card overview-card">
+                            <div class="overview-head">
+                                <div>
+                                    <h2>System access</h2>
+                                    <p class="muted small">Current saved settings</p>
+                                </div><button class="text-link" data-open="system" type="button">Manage →</button>
+                            </div>
+                            <div class="overview-row"><span>Registrations</span><strong
+                                    id="summary-registrations">—</strong></div>
+                            <div class="overview-row"><span>Maintenance mode</span><strong id="summary-lock">—</strong>
+                            </div>
+                        </article>
+                        <article class="card overview-card">
+                            <div class="overview-head">
+                                <h2>Quiz &amp; rewards</h2><button class="text-link" data-open="quiz" type="button">Edit
+                                    rules →</button>
+                            </div>
+                            <div class="overview-row"><span>Answers per window</span><strong
+                                    id="summary-answers">—</strong></div>
+                            <div class="overview-row"><span>Window duration</span><strong id="summary-window">—</strong>
+                            </div>
+                            <div class="overview-row"><span>New ayah / correct revision</span><strong
+                                    id="summary-points">—</strong></div>
+                        </article>
+                        <article class="card overview-card">
+                            <div class="overview-head">
+                                <h2>Revision priority</h2><button class="text-link" data-open="revision"
+                                    type="button">Edit rules →</button>
+                            </div>
+                            <div class="overview-row"><span>Boost per mistake</span><strong
+                                    id="summary-boost">—</strong></div>
+                            <div class="overview-row"><span>Minimum delay</span><strong>60 minutes</strong></div>
+                        </article>
+                    </div>
+                </section>
+                <!-- Settings form -->
+                <form class="config-form" id="config-form" novalidate="">
+                    <div class="settings-pages">
+                        <section class="settings-grid settings-quiz" data-admin-panel="quiz" hidden="">
+                            <article aria-labelledby="sec-quiz" class="card s-card">
+                                <header class="s-head">
+                                    <span aria-hidden="true" class="s-icon">
+                                        <svg class="ico" viewbox="0 0 24 24">
+                                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                                        </svg>
+                                    </span>
+                                    <div>
+                                        <h2 id="sec-quiz">Quiz limits</h2>
+                                        <p>How many answers a student can submit, and how long each window lasts.</p>
+                                    </div>
+                                </header>
+                                <div class="s-fields">
+                                    <div class="field-row" data-row="max_submissions_per_window">
+                                        <div class="field-head">
+                                            <label for="max_submissions_per_window">Answers per window</label>
+                                            <span class="edited-tag" data-edited="" hidden="">Edited</span>
+                                        </div>
+                                        <p class="field-desc">Quiz answers a student can submit before the count resets.
+                                        </p>
+                                        <div class="stepper">
+                                            <button aria-label="Decrease answers per window" class="step-btn"
+                                                data-dir="-1" data-target="max_submissions_per_window"
+                                                type="button">−</button>
+                                            <input
+                                                aria-describedby="note-max_submissions_per_window err-max_submissions_per_window"
+                                                id="max_submissions_per_window" inputmode="numeric" max="10000" min="1"
+                                                required="" step="1" type="number" />
+                                            <button aria-label="Increase answers per window" class="step-btn"
+                                                data-dir="1" data-target="max_submissions_per_window"
+                                                type="button">+</button>
+                                        </div>
+                                        <div class="field-foot">
+                                            <p class="field-note" data-note="max_submissions_per_window"
+                                                id="note-max_submissions_per_window"></p>
+                                            <p aria-live="polite" class="field-error"
+                                                data-error="max_submissions_per_window"
+                                                id="err-max_submissions_per_window"></p>
+                                        </div>
+                                    </div>
+                                    <div class="field-row" data-row="window_duration_seconds">
+                                        <div class="field-head">
+                                            <label for="window_duration_seconds">Window length</label>
+                                            <span class="edited-tag" data-edited="" hidden="">Edited</span>
+                                        </div>
+                                        <p class="field-desc">Stored in seconds. When the window ends, the answer count
+                                            resets.</p>
+                                        <div class="stepper">
+                                            <button aria-label="Decrease window length by one minute" class="step-btn"
+                                                data-dir="-1" data-target="window_duration_seconds"
+                                                type="button">−</button>
+                                            <input
+                                                aria-describedby="note-window_duration_seconds err-window_duration_seconds"
+                                                data-inc="60" id="window_duration_seconds" inputmode="numeric"
+                                                max="86400" min="1" required="" step="1" type="number" />
+                                            <button aria-label="Increase window length by one minute" class="step-btn"
+                                                data-dir="1" data-target="window_duration_seconds"
+                                                type="button">+</button>
+                                        </div>
+                                        <div class="field-foot">
+                                            <p class="field-note" data-note="window_duration_seconds"
+                                                id="note-window_duration_seconds"></p>
+                                            <p aria-live="polite" class="field-error"
+                                                data-error="window_duration_seconds" id="err-window_duration_seconds">
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </article>
+                            <article aria-labelledby="sec-points" class="card s-card">
+                                <header class="s-head">
+                                    <span aria-hidden="true" class="s-icon">
+                                        <svg class="ico" viewbox="0 0 24 24">
+                                            <path
+                                                d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z">
+                                            </path>
+                                        </svg>
+                                    </span>
+                                    <div>
+                                        <h2 id="sec-points">Points</h2>
+                                        <p>What a student earns for progress. Points show on the leaderboard.</p>
+                                    </div>
+                                </header>
+                                <div class="s-fields">
+                                    <div class="field-row" data-row="points_per_new_ayah">
+                                        <div class="field-head">
+                                            <label for="points_per_new_ayah">New memorized ayah</label>
+                                            <span class="edited-tag" data-edited="" hidden="">Edited</span>
+                                        </div>
+                                        <p class="field-desc">Awarded the first time a student memorizes an ayah.</p>
+                                        <div class="stepper">
+                                            <button aria-label="Decrease points for a new ayah" class="step-btn"
+                                                data-dir="-1" data-target="points_per_new_ayah" type="button">−</button>
+                                            <input aria-describedby="note-points_per_new_ayah err-points_per_new_ayah"
+                                                id="points_per_new_ayah" inputmode="numeric" max="10000" min="0"
+                                                required="" step="1" type="number" />
+                                            <button aria-label="Increase points for a new ayah" class="step-btn"
+                                                data-dir="1" data-target="points_per_new_ayah" type="button">+</button>
+                                        </div>
+                                        <div class="field-foot">
+                                            <p class="field-note" data-note="points_per_new_ayah"
+                                                id="note-points_per_new_ayah"></p>
+                                            <p aria-live="polite" class="field-error" data-error="points_per_new_ayah"
+                                                id="err-points_per_new_ayah"></p>
+                                        </div>
+                                    </div>
+                                    <div class="field-row" data-row="points_per_revision">
+                                        <div class="field-head">
+                                            <label for="points_per_revision">Correct revision</label>
+                                            <span class="edited-tag" data-edited="" hidden="">Edited</span>
+                                        </div>
+                                        <p class="field-desc">Awarded for each correct answer in a revision quiz.</p>
+                                        <div class="stepper">
+                                            <button aria-label="Decrease points for a correct revision" class="step-btn"
+                                                data-dir="-1" data-target="points_per_revision" type="button">−</button>
+                                            <input aria-describedby="note-points_per_revision err-points_per_revision"
+                                                id="points_per_revision" inputmode="numeric" max="10000" min="0"
+                                                required="" step="1" type="number" />
+                                            <button aria-label="Increase points for a correct revision" class="step-btn"
+                                                data-dir="1" data-target="points_per_revision" type="button">+</button>
+                                        </div>
+                                        <div class="field-foot">
+                                            <p class="field-note" data-note="points_per_revision"
+                                                id="note-points_per_revision"></p>
+                                            <p aria-live="polite" class="field-error" data-error="points_per_revision"
+                                                id="err-points_per_revision"></p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </article>
+                        </section>
+                        <section class="settings-grid settings-revision" data-admin-panel="revision" hidden="">
+                            <article aria-labelledby="sec-ladder" class="card s-card s-wide">
+                                <header class="s-head">
+                                    <span aria-hidden="true" class="s-icon">
+                                        <svg class="ico" viewbox="0 0 24 24">
+                                            <path d="M3 20h5v-5h5v-5h5V5h3"></path>
+                                        </svg>
+                                    </span>
+                                    <div>
+                                        <h2 id="sec-ladder">Revision ladder</h2>
+                                        <p>How many days until each revision comes back. A correct answer moves a
+                                            student up one step. The last step applies to every later revision.</p>
+                                    </div>
+                                </header>
+                                <div class="ladder">
+                                    <div class="field-row" data-row="interval_1">
+                                        <div class="field-head">
+                                            <label for="interval_1">Step 1</label>
+                                            <span class="edited-tag" data-edited="" hidden="">Edited</span>
+                                        </div>
+                                        <p class="field-desc">After memorizing, in days</p>
+                                        <div class="stepper">
+                                            <button aria-label="Decrease step 1" class="step-btn" data-dir="-1"
+                                                data-target="interval_1" type="button">−</button>
+                                            <input aria-describedby="note-interval_1 err-interval_1" id="interval_1"
+                                                inputmode="numeric" max="3650" min="1" required="" step="1"
+                                                type="number" />
+                                            <button aria-label="Increase step 1" class="step-btn" data-dir="1"
+                                                data-target="interval_1" type="button">+</button>
+                                        </div>
+                                        <div class="field-foot">
+                                            <p class="field-note" data-note="interval_1" id="note-interval_1"></p>
+                                            <p aria-live="polite" class="field-error" data-error="interval_1"
+                                                id="err-interval_1"></p>
+                                        </div>
+                                    </div>
+                                    <div class="field-row" data-row="interval_2">
+                                        <div class="field-head">
+                                            <label for="interval_2">Step 2</label>
+                                            <span class="edited-tag" data-edited="" hidden="">Edited</span>
+                                        </div>
+                                        <p class="field-desc">After 1st correct answer, in days</p>
+                                        <div class="stepper">
+                                            <button aria-label="Decrease step 2" class="step-btn" data-dir="-1"
+                                                data-target="interval_2" type="button">−</button>
+                                            <input aria-describedby="note-interval_2 err-interval_2" id="interval_2"
+                                                inputmode="numeric" max="3650" min="1" required="" step="1"
+                                                type="number" />
+                                            <button aria-label="Increase step 2" class="step-btn" data-dir="1"
+                                                data-target="interval_2" type="button">+</button>
+                                        </div>
+                                        <div class="field-foot">
+                                            <p class="field-note" data-note="interval_2" id="note-interval_2"></p>
+                                            <p aria-live="polite" class="field-error" data-error="interval_2"
+                                                id="err-interval_2"></p>
+                                        </div>
+                                    </div>
+                                    <div class="field-row" data-row="interval_3">
+                                        <div class="field-head">
+                                            <label for="interval_3">Step 3</label>
+                                            <span class="edited-tag" data-edited="" hidden="">Edited</span>
+                                        </div>
+                                        <p class="field-desc">After 2nd correct answer, in days</p>
+                                        <div class="stepper">
+                                            <button aria-label="Decrease step 3" class="step-btn" data-dir="-1"
+                                                data-target="interval_3" type="button">−</button>
+                                            <input aria-describedby="note-interval_3 err-interval_3" id="interval_3"
+                                                inputmode="numeric" max="3650" min="1" required="" step="1"
+                                                type="number" />
+                                            <button aria-label="Increase step 3" class="step-btn" data-dir="1"
+                                                data-target="interval_3" type="button">+</button>
+                                        </div>
+                                        <div class="field-foot">
+                                            <p class="field-note" data-note="interval_3" id="note-interval_3"></p>
+                                            <p aria-live="polite" class="field-error" data-error="interval_3"
+                                                id="err-interval_3"></p>
+                                        </div>
+                                    </div>
+                                    <div class="field-row" data-row="interval_4">
+                                        <div class="field-head">
+                                            <label for="interval_4">Step 4</label>
+                                            <span class="edited-tag" data-edited="" hidden="">Edited</span>
+                                        </div>
+                                        <p class="field-desc">After 3rd correct answer, in days</p>
+                                        <div class="stepper">
+                                            <button aria-label="Decrease step 4" class="step-btn" data-dir="-1"
+                                                data-target="interval_4" type="button">−</button>
+                                            <input aria-describedby="note-interval_4 err-interval_4" id="interval_4"
+                                                inputmode="numeric" max="3650" min="1" required="" step="1"
+                                                type="number" />
+                                            <button aria-label="Increase step 4" class="step-btn" data-dir="1"
+                                                data-target="interval_4" type="button">+</button>
+                                        </div>
+                                        <div class="field-foot">
+                                            <p class="field-note" data-note="interval_4" id="note-interval_4"></p>
+                                            <p aria-live="polite" class="field-error" data-error="interval_4"
+                                                id="err-interval_4"></p>
+                                        </div>
+                                    </div>
+                                    <div class="field-row" data-row="interval_5">
+                                        <div class="field-head">
+                                            <label for="interval_5">Step 5</label>
+                                            <span class="edited-tag" data-edited="" hidden="">Edited</span>
+                                        </div>
+                                        <p class="field-desc">After 4th correct answer and later, in days</p>
+                                        <div class="stepper">
+                                            <button aria-label="Decrease step 5" class="step-btn" data-dir="-1"
+                                                data-target="interval_5" type="button">−</button>
+                                            <input aria-describedby="note-interval_5 err-interval_5" id="interval_5"
+                                                inputmode="numeric" max="3650" min="1" required="" step="1"
+                                                type="number" />
+                                            <button aria-label="Increase step 5" class="step-btn" data-dir="1"
+                                                data-target="interval_5" type="button">+</button>
+                                        </div>
+                                        <div class="field-foot">
+                                            <p class="field-note" data-note="interval_5" id="note-interval_5"></p>
+                                            <p aria-live="polite" class="field-error" data-error="interval_5"
+                                                id="err-interval_5"></p>
+                                        </div>
+                                    </div>
+                                </div>
 
-                <form id="config-form">
-                    <div class="stats-grid">
-                        <div class="stat-card">
-                            <label class="stat-label" for="max_submissions_per_window">Quiz answers per window</label>
-                            <input id="max_submissions_per_window" name="max_submissions_per_window" type="number" min="1" max="10000" required style="width:100%;padding:8px;margin-top:8px;">
+                            </article>
+                            <div class="revision-side">
+                                <div class="card ladder-preview">
+                                    <h2 class="ladder-preview-title">Schedule preview</h2>
+                                    <p class="muted small">Draft intervals before priority boosts.</p>
+                                    <ol class="timeline" id="ladder-preview"></ol>
+                                </div>
+                                <article aria-labelledby="sec-schedule" class="card s-card">
+                                    <header class="s-head">
+                                        <span aria-hidden="true" class="s-icon">
+                                            <svg class="ico" viewbox="0 0 24 24">
+                                                <path
+                                                    d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6">
+                                                </path>
+                                            </svg>
+                                        </span>
+                                        <div>
+                                            <h2 id="sec-schedule">Scheduling</h2>
+                                            <p>How mistakes change the order of the revision queue.</p>
+                                        </div>
+                                    </header>
+                                    <div class="s-fields">
+                                        <div class="field-row" data-row="weak_ayah_priority_boost">
+                                            <div class="field-head">
+                                                <label for="weak_ayah_priority_boost">Priority boost per past
+                                                    mistake</label>
+                                                <span class="edited-tag" data-edited="" hidden="">Edited</span>
+                                            </div>
+                                            <p class="field-desc">Brings the next revision sooner, in minutes, for each
+                                                past mistake. A revision is never scheduled sooner than 60 minutes.</p>
+                                            <div class="stepper">
+                                                <button aria-label="Decrease priority boost" class="step-btn"
+                                                    data-dir="-1" data-target="weak_ayah_priority_boost"
+                                                    type="button">−</button>
+                                                <input
+                                                    aria-describedby="note-weak_ayah_priority_boost err-weak_ayah_priority_boost"
+                                                    data-inc="5" id="weak_ayah_priority_boost" inputmode="numeric"
+                                                    max="1440" min="0" required="" step="1" type="number" />
+                                                <button aria-label="Increase priority boost" class="step-btn"
+                                                    data-dir="1" data-target="weak_ayah_priority_boost"
+                                                    type="button">+</button>
+                                            </div>
+                                            <div class="field-foot">
+                                                <p class="field-note" data-note="weak_ayah_priority_boost"
+                                                    id="note-weak_ayah_priority_boost"></p>
+                                                <p aria-live="polite" class="field-error"
+                                                    data-error="weak_ayah_priority_boost"
+                                                    id="err-weak_ayah_priority_boost"></p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <p class="callout" id="boost-example"></p>
+                                </article>
+                            </div>
+                        </section>
+                        <section class="settings-grid settings-system" data-admin-panel="system" hidden="">
+                            <article aria-labelledby="sec-access" class="card s-card">
+                                <header class="s-head">
+                                    <span aria-hidden="true" class="s-icon">
+                                        <svg class="ico" viewbox="0 0 24 24">
+                                            <rect height="10" rx="2" width="14" x="5" y="11"></rect>
+                                            <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
+                                        </svg>
+                                    </span>
+                                    <div>
+                                        <h2 id="sec-access">Access</h2>
+                                        <p>Manage sign-ups and maintenance. Changes apply only after saving.</p>
+                                    </div>
+                                </header>
+                                <div class="s-fields">
+                                    <div class="field-row switch-row" data-row="allow_registrations">
+                                        <div class="switch-copy">
+                                            <div class="field-head">
+                                                <span class="switch-title" id="title-allow">Student sign-ups</span>
+                                                <span class="edited-tag" data-edited="" hidden="">Edited</span>
+                                            </div>
+                                            <p class="field-desc">Turn off to close sign-ups. Students who already have
+                                                an account can still log in.</p>
+                                            <p class="field-note" data-note="allow_registrations" id="note-allow"></p>
+                                        </div>
+                                        <label class="switch">
+                                            <input aria-labelledby="title-allow note-allow" id="allow_registrations"
+                                                role="switch" type="checkbox" />
+                                            <span aria-hidden="true" class="switch-track"><span
+                                                    class="switch-thumb"></span></span>
+                                            <span class="switch-state" data-state="allow_registrations">On</span>
+                                        </label>
+                                    </div>
+                                    <div class="field-row switch-row" data-row="system_lock_mode">
+                                        <div class="switch-copy">
+                                            <div class="field-head">
+                                                <span class="switch-title" id="title-lock">Maintenance mode</span>
+                                                <span class="edited-tag" data-edited="" hidden="">Edited</span>
+                                            </div>
+                                            <p class="field-desc">Students can view their progress but cannot make
+                                                changes. You can still save settings here.</p>
+                                            <p class="field-note" data-note="system_lock_mode" id="note-lock"></p>
+                                        </div>
+                                        <label class="switch">
+                                            <input aria-labelledby="title-lock note-lock" id="system_lock_mode"
+                                                role="switch" type="checkbox" />
+                                            <span aria-hidden="true" class="switch-track"><span
+                                                    class="switch-thumb"></span></span>
+                                            <span class="switch-state" data-state="system_lock_mode">Off</span>
+                                        </label>
+                                    </div>
+                                </div>
+                            </article>
+                        </section>
+                    </div>
+                    <!-- Save bar -->
+                    <div class="savebar" hidden="" id="savebar">
+                        <div class="savebar-status">
+                            <span aria-hidden="true" class="status-dot"></span>
+                            <div>
+                                <p class="savebar-title" id="savebar-title">Loading configuration…</p>
+                                <p aria-live="polite" class="save-msg" id="save-message" role="status"></p>
+                            </div>
                         </div>
-                        <div class="stat-card">
-                            <label class="stat-label" for="window_duration_seconds">Window length (seconds)</label>
-                            <input id="window_duration_seconds" name="window_duration_seconds" type="number" min="1" max="86400" required style="width:100%;padding:8px;margin-top:8px;">
-                        </div>
-                        <div class="stat-card">
-                            <label class="stat-label" for="points_per_new_ayah">Points per new ayah</label>
-                            <input id="points_per_new_ayah" name="points_per_new_ayah" type="number" min="0" max="10000" required style="width:100%;padding:8px;margin-top:8px;">
-                        </div>
-                        <div class="stat-card">
-                            <label class="stat-label" for="points_per_revision">Points per correct revision</label>
-                            <input id="points_per_revision" name="points_per_revision" type="number" min="0" max="10000" required style="width:100%;padding:8px;margin-top:8px;">
-                        </div>
-                        <div class="stat-card">
-                            <label class="stat-label" for="weak_ayah_priority_boost">Priority boost per failure (minutes)</label>
-                            <input id="weak_ayah_priority_boost" name="weak_ayah_priority_boost" type="number" min="0" max="1440" required style="width:100%;padding:8px;margin-top:8px;">
-                        </div>
-                        <div class="stat-card">
-                            <label class="stat-label" for="interval_1">Revision 1 interval (days)</label>
-                            <input id="interval_1" name="interval_1" type="number" min="0" max="3650" required style="width:100%;padding:8px;margin-top:8px;">
-                        </div>
-                        <div class="stat-card">
-                            <label class="stat-label" for="interval_2">Revision 2 interval (days)</label>
-                            <input id="interval_2" name="interval_2" type="number" min="0" max="3650" required style="width:100%;padding:8px;margin-top:8px;">
-                        </div>
-                        <div class="stat-card">
-                            <label class="stat-label" for="interval_3">Revision 3 interval (days)</label>
-                            <input id="interval_3" name="interval_3" type="number" min="0" max="3650" required style="width:100%;padding:8px;margin-top:8px;">
-                        </div>
-                        <div class="stat-card">
-                            <label class="stat-label" for="interval_4">Revision 4 interval (days)</label>
-                            <input id="interval_4" name="interval_4" type="number" min="0" max="3650" required style="width:100%;padding:8px;margin-top:8px;">
-                        </div>
-                        <div class="stat-card">
-                            <label class="stat-label" for="interval_5">Revision 5+ interval (days)</label>
-                            <input id="interval_5" name="interval_5" type="number" min="0" max="3650" required style="width:100%;padding:8px;margin-top:8px;">
-                        </div>
-                        <div class="stat-card">
-                            <label class="stat-label" for="allow_registrations">Sign-ups (1 = on, 0 = off)</label>
-                            <input id="allow_registrations" name="allow_registrations" type="number" min="0" max="1" required style="width:100%;padding:8px;margin-top:8px;">
-                        </div>
-                        <div class="stat-card">
-                            <label class="stat-label" for="system_lock_mode">Read-only mode (1 = on, 0 = off)</label>
-                            <input id="system_lock_mode" name="system_lock_mode" type="number" min="0" max="1" required style="width:100%;padding:8px;margin-top:8px;">
+                        <div class="btn-row">
+                            <button class="btn btn-ghost" disabled="" id="load-defaults" type="button">Load
+                                defaults</button>
+                            <button class="btn btn-ghost" disabled="" id="discard" type="button">Discard</button>
+                            <button class="btn btn-primary" disabled="" id="save-config" type="submit">Save
+                                settings</button>
                         </div>
                     </div>
-                    <button class="primary-btn" type="submit" style="margin-top:20px;">Save Settings</button>
                 </form>
-                <p id="config-message" class="message" role="status"></p>
-            </section>
+            </div>
         </div>
     </main>
-
-    <script src="admin.js" defer></script>
+    <script defer="" src="admin.js"></script>
 </body>
+
 </html>

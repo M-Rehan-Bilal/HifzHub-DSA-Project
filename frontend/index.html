@@ -1,191 +1,354 @@
-
 <!DOCTYPE html>
+
 <html lang="en">
+
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="hifzhub-api" content="">
-    <title>HifzHub - Quran Memorization</title>
-    <link rel="stylesheet" href="style.css">
+    <meta charset="utf-8" />
+    <meta content="width=device-width, initial-scale=1.0, viewport-fit=cover" name="viewport" />
+    <meta content="dark light" name="color-scheme" />
+    <meta content="#0a110e" name="theme-color" />
+    <!-- Leave empty when the frontend and API share an origin. In production,
+       set this to the Tier 2 address, for example http://YOUR_IP:8080 -->
+    <meta content="" name="hifzhub-api" />
+    <title>HifzHub · Juz Amma Memorization</title>
+    <!-- Loaded first so the saved theme is applied before the first paint -->
+    <script src="theme.js"></script>
+    <link href="https://fonts.googleapis.com" rel="preconnect" />
+    <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect" />
+    <link
+        href="https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400&amp;family=Inter:wght@400;500;600;700;800&amp;display=swap"
+        rel="stylesheet" />
+    <link href="style.css" rel="stylesheet" />
 </head>
-<body>
 
-    <!-- LOGIN / SIGNUP SCREEN -->
-    <section id="auth-screen" class="auth-container">
-
-        <div class="auth-card">
-
-            <h1>HifzHub</h1>
-
-            <div class="auth-tabs">
-                <button id="login-tab" class="tab active" type="button" aria-pressed="true">
-                    Login
-                </button>
-
-                <button id="signup-tab" class="tab" type="button" aria-pressed="false">
-                    Sign Up
-                </button>
-            </div>
-
-            <form id="auth-form">
-
-                <label for="username">Username</label>
-                <input
-                    type="text"
-                    id="username"
-                    placeholder="Enter username"
-                    required
-                    maxlength="23"
-                    autocomplete="username"
-                >
-
-                <label for="password">Password</label>
-                <input
-                    type="password"
-                    id="password"
-                    autocomplete="current-password"
-                    placeholder="Enter password"
-                    required
-                >
-
-                <button type="submit" id="auth-submit" class="primary-btn">
-                    Login
-                </button>
-
-            </form>
-
-            <p id="auth-message" class="message" role="status"></p>
-
+<body class="student-body">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <!-- ================= SIGN IN / SIGN UP ================= -->
+    <div class="auth-page" id="auth-view">
+        <div class="auth-bar">
+            <button aria-checked="false" aria-label="Light mode" class="theme-switch" data-theme-toggle="" role="switch"
+                title="Switch to light mode" type="button">
+                <span aria-hidden="true" class="ts-knob">
+                    <svg class="ico-moon" viewbox="0 0 24 24">
+                        <path d="M20.2 14.6A8.5 8.5 0 0 1 9.4 3.8a8.5 8.5 0 1 0 10.8 10.8z"></path>
+                    </svg>
+                    <svg class="ico-sun" viewbox="0 0 24 24">
+                        <circle cx="12" cy="12" r="4.2"></circle>
+                        <path
+                            d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6">
+                        </path>
+                    </svg>
+                </span>
+            </button>
+            <a class="btn btn-ghost btn-sm" href="admin.html">Admin sign in</a>
         </div>
-    </section>
-
-
-    <!-- STUDENT DASHBOARD -->
-    <section id="dashboard-screen" class="hidden">
-
-        <header class="navbar">
-
-            <div class="brand">
-                <span>HifzHub</span>
+        <div class="auth-center">
+            <div class="auth-intro"><span class="section-kicker">HIFZHUB · YOUR QURAN COMPANION</span>
+                <h2>Small steps.<br />Lasting memorization.</h2>
+                <p>Build a steady routine with guided revision, progress tracking and a personal Juz Amma library.</p>
+                <div class="auth-facts"><span><strong>37</strong> Surahs</span><span><strong>564</strong>
+                        Ayat</span><span><strong>5</strong> Revision stages</span></div>
             </div>
+            <section aria-labelledby="auth-title" class="auth-card card">
+                <div aria-hidden="true" class="brand-mark">
+                    <svg viewbox="0 0 64 64">
+                        <path d="M40 6a26 26 0 1 0 18 40A22 22 0 0 1 40 6z"></path>
+                        <circle cx="48" cy="16" r="3.5"></circle>
+                    </svg>
+                </div>
+                <h1 id="auth-title">Welcome to HifzHub</h1>
+                <p class="tagline">Memorize Juz Amma with a spaced-revision schedule.</p>
+                <div aria-label="Choose an option" class="segmented" role="group">
+                    <button aria-pressed="true" class="seg is-active" id="login-tab" type="button">Log in</button>
+                    <button aria-pressed="false" class="seg" id="signup-tab" type="button">Sign up</button>
+                </div>
+                <form class="stack" id="auth-form" novalidate="">
+                    <div class="field">
+                        <label for="username">Username</label>
+                        <input aria-describedby="username-hint" autocomplete="username" id="username" maxlength="23"
+                            name="username" placeholder="Your username" />
+                        <p class="hint" id="username-hint"></p>
+                    </div>
+                    <div class="field">
+                        <label for="password">Password</label>
+                        <input aria-describedby="password-hint" autocomplete="current-password" id="password"
+                            maxlength="128" name="password" placeholder="Your password" type="password" />
+                        <p class="hint" id="password-hint"></p>
+                    </div>
+                    <button class="btn btn-primary btn-block" id="auth-submit" type="submit">Log in</button>
+                </form>
+                <p aria-live="polite" class="notice" id="auth-message" role="status"></p>
+            </section>
+        </div>
+    </div>
+    <!-- ================= APP ================= -->
+    <div class="hidden" id="app-view">
+        <header class="topbar workspace-nav">
+            <div class="brand">
+                <span aria-hidden="true" class="brand-mark sm">
+                    <svg viewbox="0 0 64 64">
+                        <path d="M40 6a26 26 0 1 0 18 40A22 22 0 0 1 40 6z"></path>
+                    </svg>
+                </span>
+                <span class="brand-name">HifzHub</span>
+                <small class="brand-caption">Juz Amma</small>
+            </div>
+            <p class="nav-caption">LEARNING SPACE</p>
+            <nav aria-label="Sections" class="tabs">
+                <button class="tab" data-tab="revise" type="button"><svg aria-hidden="true" class="nav-icon"
+                        viewbox="0 0 24 24">
+                        <circle cx="12" cy="12" r="9"></circle>
+                        <path d="M12 7v5l3 2"></path>
+                    </svg>Revise</button>
+                <button class="tab" data-tab="surahs" type="button"><svg aria-hidden="true" class="nav-icon"
+                        viewbox="0 0 24 24">
+                        <path d="M12 5v16M3 4c4-1 7 0 9 2 2-2 5-3 9-2v15c-4-1-7 0-9 2-2-2-5-3-9-2z"></path>
+                    </svg>Surahs</button>
+                <button class="tab" data-tab="progress" type="button"><svg aria-hidden="true" class="nav-icon"
+                        viewbox="0 0 24 24">
+                        <path d="M3 3v18h18M8 16v-4m5 4V8m5 8V5"></path>
+                    </svg>Progress</button>
+                <button class="tab" data-tab="leaderboard" type="button"><svg aria-hidden="true" class="nav-icon"
+                        viewbox="0 0 24 24">
+                        <path d="M8 3h8v6a4 4 0 0 1-8 0zM8 5H4v2a4 4 0 0 0 4 4m8-6h4v2a4 4 0 0 1-4 4M12 13v6m-4 2h8">
+                        </path>
+                    </svg>Leaderboard</button>
+                <button class="tab" data-tab="snapshots" type="button"><svg aria-hidden="true" class="nav-icon"
+                        viewbox="0 0 24 24">
+                        <rect height="5" rx="1" width="18" x="3" y="4"></rect>
+                        <path d="M5 9v11h14V9m-9 4h4"></path>
+                    </svg>Backups</button>
+            </nav>
+            <div class="topbar-end">
+                <div class="account-block"><span aria-hidden="true" class="account-avatar">H</span>
+                    <div class="account-copy"><small>Signed in as</small><span class="whoami" id="whoami"></span></div>
+                </div>
+                <div aria-label="Text size" class="size-controls" role="group">
+                    <button aria-label="Smaller text" class="btn btn-ghost btn-sm" id="font-down"
+                        type="button">A−</button>
+                    <button aria-label="Larger text" class="btn btn-ghost btn-sm" id="font-up" type="button">A+</button>
+                </div>
+                <a class="btn btn-ghost btn-sm hidden" href="admin.html" id="admin-link">Admin</a>
 
-            <div class="user-area">
-                <span id="welcome-user">Welcome!</span>
-                <button id="logout-btn" class="logout-btn">
-                    Logout
+                <button class="btn btn-ghost btn-sm" id="logout-btn" type="button">Log out</button>
+                <button aria-checked="false" aria-label="Light mode" class="theme-switch" data-theme-toggle=""
+                    role="switch" title="Switch to light mode" type="button">
+                    <span aria-hidden="true" class="ts-knob">
+                        <svg class="ico-moon" viewbox="0 0 24 24">
+                            <path d="M20.2 14.6A8.5 8.5 0 0 1 9.4 3.8a8.5 8.5 0 1 0 10.8 10.8z"></path>
+                        </svg>
+                        <svg class="ico-sun" viewbox="0 0 24 24">
+                            <circle cx="12" cy="12" r="4.2"></circle>
+                            <path
+                                d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6">
+                            </path>
+                        </svg>
+                    </span>
                 </button>
             </div>
-
         </header>
-
-
-        <main class="dashboard">
-
-            <div class="page-heading">
-                <div>
-                    <h1>My Memorization</h1>
+        <main class="app-main" id="main" tabindex="-1">
+            <div class="workspace-crumb"><span>My learning</span><span aria-hidden="true">/</span><span
+                    id="student-section-name">Revise</span></div>
+            <p aria-live="polite" class="notice" id="app-message" role="status"></p>
+            <!-- ---------- REVISE ---------- -->
+            <section aria-labelledby="revise-title" class="panel" data-panel="revise" id="panel-revise">
+                <div class="panel-head"><span class="section-kicker">YOUR LEARNING JOURNEY</span>
+                    <h2 id="revise-title" tabindex="-1">Today's revision</h2>
+                    <p class="muted">Recall the hidden word to keep each ayah on its schedule.</p>
                 </div>
-            </div>
-
-
-            <!-- PROGRESS CARDS -->
-            <div class="stats-grid">
-
-                <div class="stat-card">
-                    <span class="stat-label">Memorized</span>
-                    <h2 id="memorized-count">–</h2>
+                <div class="stats">
+                    <div class="stat stat-memorized"><span class="stat-label">Memorized</span><strong class="stat-value"
+                            id="stat-memorized">–</strong></div>
+                    <div class="stat stat-forgotten"><span class="stat-label">Forgotten</span><strong class="stat-value"
+                            id="stat-forgotten">–</strong></div>
+                    <div class="stat stat-remaining"><span class="stat-label">Not memorized</span><strong
+                            class="stat-value" id="stat-not">–</strong></div>
+                    <div class="stat stat-points"><span class="stat-label">Points</span><strong class="stat-value"
+                            id="stat-points">–</strong></div>
+                </div>
+                <article aria-labelledby="journey-title" class="journey-strip">
+                    <div>
+                        <p class="section-kicker">JUZ AMMA</p>
+                        <h3 id="journey-title">Your memorization journey</h3>
+                        <p class="muted small" id="journey-copy">Loading your progress…</p>
+                    </div>
+                    <div class="journey-meter">
+                        <div class="journey-top"><span>Overall mastery</span><strong id="journey-percent">—</strong>
+                        </div><progress aria-label="Memorized ayat out of 564" id="journey-progress" max="564"
+                            value="0"></progress>
+                    </div>
+                </article>
+                <div class="grid-2 revision-grid">
+                    <article aria-labelledby="quiz-title" class="card primary-lesson">
+                        <span class="section-kicker">SPACED REVISION</span>
+                        <h3 id="quiz-title">Revision quiz</h3>
+                        <p class="muted">The ayah due soonest appears with one word hidden.</p>
+                        <div class="btn-row mt-3">
+                            <button class="btn btn-primary" id="next-revision-btn" type="button">Get next
+                                revision</button>
+                        </div>
+                        <form class="quiz-form" hidden="" id="quiz-form">
+                            <p class="quran quiz-text" dir="rtl" id="quiz-text" lang="ar"></p>
+                            <label for="quiz-answer">Type the missing word</label>
+                            <div class="answer-row">
+                                <input autocomplete="off" dir="rtl" id="quiz-answer" lang="ar" spellcheck="false"
+                                    type="text" />
+                                <button class="btn btn-primary" type="submit">Check</button>
+                            </div>
+                        </form>
+                        <p aria-live="polite" class="notice" id="quiz-message" role="status"></p>
+                    </article>
+                    <article aria-labelledby="tools-title" class="card quick-tools">
+                        <span class="section-kicker">QUICK ACTIONS</span>
+                        <h3 id="tools-title">Learning tools</h3>
+                        <p class="muted">Changed your mind? Undo the last status change, or jump to the nearest ayah
+                            that still needs work.</p>
+                        <div class="btn-row mt-3">
+                            <button class="btn btn-ghost" id="undo-btn" type="button">Undo last change</button>
+                            <button class="btn btn-ghost" id="nearest-btn" type="button">Find nearest gap</button>
+                        </div>
+                        <div class="nearest" hidden="" id="nearest-result"></div>
+                    </article>
+                </div>
+            </section>
+            <!-- ---------- SURAHS ---------- -->
+            <section aria-labelledby="surahs-title" class="panel hidden" data-panel="surahs" id="panel-surahs">
+                <div class="panel-head"><span class="section-kicker">QURAN LIBRARY</span>
+                    <h2 id="surahs-title" tabindex="-1">Surahs of Juz Amma</h2>
+                    <p class="muted">Search by name, for example <em>nas</em> or <em>falaq</em>.</p>
+                </div>
+                <div class="surah-workspace">
+                    <aside aria-label="Surah library" class="surah-browser card">
+                        <div class="field search-field">
+                            <label for="surah-search">Find a Surah</label>
+                            <div class="search-wrap">
+                                <input autocomplete="off" id="surah-search" maxlength="64"
+                                    placeholder="Search Surah name…" type="search" />
+                                <kbd aria-hidden="true" class="search-kbd" title="Press / anywhere to search">/</kbd>
+                                <button aria-label="Clear search" class="search-clear" id="search-clear"
+                                    type="button">×</button>
+                            </div>
+                        </div>
+                        <div class="surah-grid" id="surah-grid"></div>
+                        <p class="muted" hidden="" id="surah-empty">No Surah matches that name.</p>
+                    </aside>
+                    <div class="surah-reading">
+                        <div class="card surah-placeholder" id="surah-placeholder"><span class="section-kicker">READ
+                                &amp; MEMORIZE</span>
+                            <h3>Select a Surah to begin</h3>
+                            <p class="muted">Choose from the library to view its ayat and track your mastery.</p>
+                        </div>
+                        <article class="card surah-detail" hidden="" id="surah-detail">
+                            <div class="detail-head">
+                                <div>
+                                    <h2 id="surah-heading" tabindex="-1"></h2>
+                                    <p class="muted small" id="surah-meta"></p>
+                                </div>
+                                <button class="btn btn-danger btn-sm" id="reset-surah-btn" type="button">Reset this
+                                    Surah</button>
+                            </div>
+                            <div class="mastery">
+                                <div class="mastery-text"><span>Mastery</span><strong id="mastery-percent">0%</strong>
+                                </div>
+                                <div aria-hidden="true" class="meter"><span id="mastery-fill"></span></div>
+                                <p class="muted small" id="mastery-count"></p>
+                            </div>
+                            <div class="toolbar">
+                                <label for="sort-select">Sort ayat by</label>
+                                <select id="sort-select">
+                                    <option value="number">Ayah number</option>
+                                    <option value="due">Due date</option>
+                                    <option value="accuracy">Fewest mistakes first</option>
+                                    <option value="progress">Progress (Memorized first)</option>
+                                </select>
+                            </div>
+                            <div class="ayah-list" id="ayah-list"></div>
+                        </article>
+                    </div>
                 </div>
 
-                <div class="stat-card">
-                    <span class="stat-label">Forgotten</span>
-                    <h2 id="forgotten-count">–</h2>
-                </div>
 
-                <div class="stat-card">
-                    <span class="stat-label">Not Memorized</span>
-                    <h2 id="not-memorized-count">–</h2>
-                </div>
-
-            </div>
-
-
-            <!-- SURAH SELECTION -->
-            <section class="content-card">
-
-                <div class="section-heading">
-                    <h2>Juz Amma</h2>
-                </div>
-
-                <form id="surah-form" class="surah-controls">
-
-                    <select id="surah-select" aria-label="Surah" required>
-                        <option value="">Select a Surah</option>
-                        <option value="78">An-Naba</option>
-                        <option value="79">An-Nazi'at</option>
-                        <option value="80">Abasa</option>
-                        <option value="81">At-Takwir</option>
-                        <option value="82">Al-Infitar</option>
-                        <option value="83">Al-Mutaffifin</option>
-                        <option value="84">Al-Inshiqaq</option>
-                        <option value="85">Al-Buruj</option>
-                        <option value="86">At-Tariq</option>
-                        <option value="87">Al-A'la</option>
-                        <option value="88">Al-Ghashiyah</option>
-                        <option value="89">Al-Fajr</option>
-                        <option value="90">Al-Balad</option>
-                        <option value="91">Ash-Shams</option>
-                        <option value="92">Al-Layl</option>
-                        <option value="93">Ad-Duha</option>
-                        <option value="94">Ash-Sharh</option>
-                        <option value="95">At-Tin</option>
-                        <option value="96">Al-Alaq</option>
-                        <option value="97">Al-Qadr</option>
-                        <option value="98">Al-Bayyinah</option>
-                        <option value="99">Az-Zalzalah</option>
-                        <option value="100">Al-Adiyat</option>
-                        <option value="101">Al-Qari'ah</option>
-                        <option value="102">At-Takathur</option>
-                        <option value="103">Al-Asr</option>
-                        <option value="104">Al-Humazah</option>
-                        <option value="105">Al-Fil</option>
-                        <option value="106">Quraysh</option>
-                        <option value="107">Al-Ma'un</option>
-                        <option value="108">Al-Kawthar</option>
-                        <option value="109">Al-Kafirun</option>
-                        <option value="110">An-Nasr</option>
-                        <option value="111">Al-Masad</option>
-                        <option value="112">Al-Ikhlas</option>
-                        <option value="113">Al-Falaq</option>
-                        <option value="114">An-Nas</option>
-                    </select>
-
-                    <button id="load-surah-btn" class="primary-btn" type="submit">
-                        Load Surah
-                    </button>
-
-                </form>
 
             </section>
-
-            <!-- LEADERBOARD -->
-            <section class="content-card">
-                <div class="section-heading">
-                    <h2>Leaderboard</h2>
-                    <p>Top students by points.</p>
+            <!-- ---------- PROGRESS ---------- -->
+            <section aria-labelledby="progress-title" class="panel hidden" data-panel="progress" id="panel-progress">
+                <div class="panel-head"><span class="section-kicker">LEARNING INSIGHTS</span>
+                    <h2 id="progress-title" tabindex="-1">Your progress</h2>
+                    <p class="muted">Quiz accuracy covers the period you choose in History.</p>
                 </div>
-                <ol id="leaderboard-list"></ol>
+                <div class="stats">
+                    <div class="stat"><span class="stat-label">Quiz accuracy</span><strong class="stat-value"
+                            id="stat-accuracy">–</strong></div>
+                    <div class="stat"><span class="stat-label">Quiz attempts</span><strong class="stat-value"
+                            id="stat-attempts">–</strong></div>
+                </div>
+                <div class="grid-progress">
+                    <article aria-labelledby="recent-title" class="card">
+                        <h3 id="recent-title">Recent activity</h3>
+                        <ol class="event-list" id="recent-list"></ol>
+                    </article>
+                    <article aria-labelledby="history-title" class="card">
+                        <h3 id="history-title">History</h3>
+                        <p class="muted small">Pick a period to see what happened in it. Leave both dates empty to see
+                            everything.</p>
+                        <form class="range-form" id="history-form">
+                            <div class="field">
+                                <label for="from-input">From</label>
+                                <input id="from-input" type="datetime-local" />
+                            </div>
+                            <div class="field">
+                                <label for="to-input">To</label>
+                                <input id="to-input" type="datetime-local" />
+                            </div>
+                            <div class="btn-row">
+                                <button class="btn btn-primary btn-sm" type="submit">Show period</button>
+                                <button class="btn btn-ghost btn-sm" id="clear-range" type="button">All time</button>
+                            </div>
+                        </form>
+                        <p aria-live="polite" class="notice" id="history-message" role="status"></p>
+                        <ol class="event-list" id="history-list"></ol>
+                    </article>
+                </div>
             </section>
-
-            <p id="dashboard-message" class="message" role="status"></p>
-
-            <section id="ayah-list" class="content-card hidden">
-                <div class="section-heading">
-                    <h2 id="surah-heading" tabindex="-1">Ayat</h2>
+            <!-- ---------- LEADERBOARD ---------- -->
+            <section aria-labelledby="lb-title" class="panel hidden" data-panel="leaderboard" id="panel-leaderboard">
+                <div class="panel-head"><span class="section-kicker">ACHIEVEMENTS</span>
+                    <h2 id="lb-title" tabindex="-1">Leaderboard</h2>
+                    <p class="muted">Top students by points.</p>
                 </div>
-                <div id="ayah-container"></div>
+                <div class="card ranking-card">
+                    <ol class="leaderboard" id="leaderboard-list"></ol>
+                </div>
+            </section>
+            <!-- ---------- BACKUPS ---------- -->
+            <section aria-labelledby="snap-title" class="panel hidden" data-panel="snapshots" id="panel-snapshots">
+                <div class="panel-head"><span class="section-kicker">YOUR DATA</span>
+                    <h2 id="snap-title" tabindex="-1">Backups</h2>
+                    <p class="muted">Save a compressed copy of your progress, then restore it whenever you need to.</p>
+                </div>
+                <div class="card backup-card">
+                    <div class="btn-row">
+                        <button class="btn btn-primary" id="snapshot-btn" type="button">Save snapshot</button>
+                    </div>
+                    <ol class="event-list" id="snapshot-list"></ol>
+                </div>
+
             </section>
         </main>
-    </section>
-    <script src="app.js" defer></script>
+    </div>
+    <!-- ================= CONFIRMATION DIALOG ================= -->
+    <dialog aria-describedby="confirm-text" aria-labelledby="confirm-title" class="dialog" id="confirm-dialog">
+        <form class="dialog-body" method="dialog">
+            <h2 id="confirm-title"></h2>
+            <p class="muted" id="confirm-text"></p>
+            <div class="dialog-actions">
+                <button class="btn btn-ghost" type="submit" value="cancel">Cancel</button>
+                <button class="btn btn-danger" id="confirm-ok" type="submit" value="ok">Confirm</button>
+            </div>
+        </form>
+    </dialog>
+    <script defer="" src="app.js"></script>
 </body>
+
 </html>
