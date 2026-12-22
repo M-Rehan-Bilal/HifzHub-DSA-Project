@@ -49,7 +49,7 @@ namespace
     void update_rank(ServerState &state, const std::string &username,
                      uint32_t old_points, uint32_t new_points)
     {
-        state.leaderboard.erase(RankKey{old_points, username});
+        state.leaderboard.remove(RankKey{old_points, username});
         state.leaderboard.insert(RankKey{new_points, username});
     }
 
@@ -341,13 +341,12 @@ namespace
         // Collect the ayat that are not already Not Memorized (DFS post-order).
         std::vector<uint16_t> ayah_ids;
         Syllabus::postorder(surah, [&](const SyllabusNode *node)
-        {
+                            {
             if (node->kind == SyllabusNode::AYAH &&
                 state.users[*id].progress[node->ayah_id].status != STATUS_NOT_MEMORIZED)
             {
                 ayah_ids.push_back(node->ayah_id);
-            }
-        });
+            } });
 
         const uint64_t now = now_seconds();
         for (uint16_t ayah_id : ayah_ids)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "avl_tree.hpp"
 #include "bloom_filter.hpp"
 #include "models.hpp"
 #include "request_queue.hpp"
@@ -11,33 +12,36 @@
 
 #include <cstdint>
 #include <filesystem>
-#include <set>
 #include <shared_mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
-// One leaderboard row. The best student sorts first:
-// more points first, and the username breaks ties alphabetically.
+// One leaderboard row.
+// Ordering used by the AVL tree: a < b means a ranks BELOW b.
+// More points rank higher. On equal points, the alphabetically earlier
+// username ranks higher, so it must compare as "greater".
 struct RankKey
 {
     uint32_t points;
     std::string username;
-};
 
-struct RankBetter
-{
-    bool operator()(const RankKey &a, const RankKey &b) const
+    bool operator<(const RankKey &other) const
     {
-        if (a.points != b.points)
-            return a.points > b.points;
-        return a.username < b.username;
+        if (points != other.points)
+            return points < other.points;
+        return username > other.username;
+    }
+
+    bool operator>(const RankKey &other) const
+    {
+        return other < *this;
     }
 };
 
-// std::set is a balanced binary search tree. Insert, erase and find are O(log n).
-// The top K rows are the first K items, so reading them is O(K).
-using Leaderboard = std::set<RankKey, RankBetter>;
+// AVL tree of RankKey: insert, remove and search are O(log n).
+// The best student is the largest key, so topK() returns the best first.
+using Leaderboard = AVLTree<RankKey>;
 
 struct ServerState
 {
@@ -62,10 +66,10 @@ struct ServerState
 
     std::unordered_map<std::string, uint32_t> sessions;
 
-    Leaderboard leaderboard;                   // Ranking by points, kept in step with users.
+    Leaderboard leaderboard;                   // AVL tree ranked by (points, username), kept in step with users.
     SkipList<uint64_t, HistoryRecord> history; // Every event, sorted by timestamp.
 
-    std::shared_mutex mutex; // Protects maps, vectors, filter, history and in-memory runtime state.
+    std::shared_mutex mutex; // Protects maps, vectors, filter, history, leaderboard and in-memory runtime state.
     RequestQueue queue;
     BinaryStorage storage;
     bool storage_failed = false; // Checked by the worker before accepting another disk write.
