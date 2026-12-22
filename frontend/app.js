@@ -9,14 +9,12 @@
 /* ---------- Configuration ---------- */
 const API = (document.querySelector('meta[name="hifzhub-api"]')?.content ?? "").replace(/\/$/, "");
 const SESSION_KEY = "hifzhub-session";
-const TEXT_SCALE_KEY = "hifzhub-text-scale";
-const TEXT_SCALES = [0.9, 1, 1.12, 1.25];
 const MAX_USERNAME_BYTES = 23;
 const MIN_PASSWORD_BYTES = 8;
 const MAX_PASSWORD_BYTES = 128;
 const MAX_ANSWER_BYTES = 128;
 const MAX_SEARCH_CHARS = 64;
-const PANELS = ["revise", "surahs", "progress", "leaderboard", "snapshots"];
+const PANELS = ["revise", "surahs", "progress", "leaderboard"];
 const EVENT_LABELS = {
   memorize: "Memorized",
   quiz_pass: "Revision passed",
@@ -32,7 +30,6 @@ const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").match
 const encoder = new TextEncoder();
 const bytes = text => encoder.encode(text).length;
 const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 
 /* ---------- DOM shortcuts ---------- */
 const $ = id => document.getElementById(id);
@@ -67,10 +64,20 @@ const state = {
   lastAyahId: 0,              // starting point for "Find nearest gap"
 };
 let authMode = "login";
-let scaleIndex = 1;
 let searchSeq = 0;
 let searchTimer;
 let availabilityTimer;
+let quizOperation = null;
+let progressSeq = 0, readinessGeneration = 0, readinessTimer = null, readinessController = null;
+const READINESS_REFRESH_MS = 10000;
+let historySeq = 0, surahSeq = 0;
+const LEADERBOARD_REFRESH_MS = 3000;
+const LEADERBOARD_MAX_RETRY_MS = 30000;
+let leaderboardTimer = null;
+let leaderboardController = null;
+let leaderboardGeneration = 0;
+let leaderboardSignature = null;
+let leaderboardRetry = LEADERBOARD_REFRESH_MS;
 
 /* ==========================================================================
    Helpers
@@ -105,7 +112,7 @@ class ApiError extends Error {
   }
 }
 
-async function api(path, { method = "GET", token, json, form, query } = {}) {
+async function api(path, { method = "GET", token, json, form, query, signal } = {}) {
   const url = new URL(API + path, window.location.href);
   for (const [key, value] of Object.entries(query ?? {})) {
     if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, value);
@@ -124,7 +131,7 @@ async function api(path, { method = "GET", token, json, form, query } = {}) {
 
   let response;
   try {
-    response = await fetch(url, { method, headers, body, cache: "no-store" });
+    response = await fetch(url, { method, headers, body, cache: "no-store", signal });
   } catch {
     throw new ApiError("Cannot reach the HifzHub server. Check your connection and try again.", 0);
   }
@@ -135,6 +142,7 @@ async function api(path, { method = "GET", token, json, form, query } = {}) {
 
 // Runs an action, disables its control while it runs, and reports any error.
 async function run(control, action, target = appMessage) {
+  const session = state.session;
   if (control) {
     control.disabled = true;
     control.setAttribute("aria-busy", "true");
@@ -142,7 +150,7 @@ async function run(control, action, target = appMessage) {
   try {
     return await action();
   } catch (error) {
-    fail(error, target);
+    if (state.session === session) fail(error, target);
     return undefined;
   } finally {
     if (control) {
@@ -164,11 +172,15 @@ const dateTime = ms => dateFmt.format(ms);
 
 function relativeFromNow(ms) {
   const diff = ms - Date.now();
-  const units = [["day", 86_400_000], ["hour", 3_600_000], ["minute", 60_000]];
-  for (const [unit, size] of units) {
-    if (Math.abs(diff) >= size) return rtf.format(Math.round(diff / size), unit);
-  }
-  return "now";
+  if (!Number.isFinite(diff)) return "at an unknown time";
+  let minutes = Math.floor(Math.abs(diff) / 60_000);
+  if (minutes === 0) return diff > 0 ? "in less than a minute" : "now";
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor(minutes % 1440 / 60);
+  minutes %= 60;
+  const units = [[days, "day"], [hours, "hour"], [minutes, "minute"]];
+  const text = units.filter(([n]) => n > 0).map(([n, unit]) => `${n} ${unit}${n === 1 ? "" : "s"}`).join(" ");
+  return diff > 0 ? `in ${text}` : `${text} ago`;
 }
 
 const statusKey = status => status.toLowerCase().replace(/\s+/g, "-");
@@ -183,7 +195,7 @@ function dueText(ayah) {
   if (ayah.status === "Memorized") {
     if (!ayah.due_minutes) return "Scheduled";
     const ms = ayah.due_minutes * 60_000;
-    return ms - Date.now() < 60_000
+    return ms <= Date.now()
       ? `Due now · ${dateTime(ms)}`
       : `Next revision ${relativeFromNow(ms)} · ${dateTime(ms)}`;
   }
@@ -278,13 +290,27 @@ usernameInput.addEventListener("input", () => {
 $("login-tab").addEventListener("click", () => setAuthMode("login"));
 $("signup-tab").addEventListener("click", () => setAuthMode("signup"));
 
+// Enter advances from username; the final password field submits normally.
+usernameInput.addEventListener("keydown", event => {
+  if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey) return;
+  event.preventDefault();
+  if (authSubmit.disabled) return;
+  if (!usernameInput.value.trim()) {
+    setNotice(authMessage, "Enter a username.", "error");
+    return;
+  }
+  passwordInput.focus();
+});
+
 authForm.addEventListener("submit", async event => {
   event.preventDefault();
+  if (authSubmit.disabled) return;
   const username = usernameInput.value.trim();
   const password = passwordInput.value;
   const problem = checkCredentials(username, password);
   if (problem) {
     setNotice(authMessage, problem, "error");
+    (!username || bytes(username) > MAX_USERNAME_BYTES ? usernameInput : passwordInput).focus();
     return;
   }
 
@@ -317,6 +343,7 @@ function readSavedSession() {
 }
 
 async function startSession(session) {
+  stopLeaderboard();
   state.session = session;
   sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
   $("whoami").textContent = session.username;
@@ -337,6 +364,13 @@ async function startSession(session) {
 }
 
 function endSession(message = "", kind = "") {
+  stopLeaderboard();
+  stopReadiness();
+  ++progressSeq; ++historySeq; ++surahSeq; ++searchSeq;
+  clearTimeout(searchTimer);
+  leaderboardSignature = null;
+  quizOperation = null;
+  setQuizBusy(false);
   state.session = null;
   state.quiz = null;
   state.surah = null;
@@ -356,14 +390,22 @@ function clearPanels() {
   for (const id of ["stat-memorized", "stat-forgotten", "stat-not", "stat-points", "stat-accuracy", "stat-attempts"]) {
     $(id).textContent = "–";
   }
-  for (const id of ["recent-list", "history-list", "leaderboard-list", "snapshot-list", "ayah-list", "surah-grid"]) {
+  for (const id of ["recent-list", "history-list", "leaderboard-list", "ayah-list", "surah-grid"]) {
     $(id).replaceChildren();
   }
   $("surah-detail").hidden = true;
+  $("leaderboard-status").textContent = "Open this page to load the latest rankings.";
   $("journey-progress").value = 0;
   $("journey-percent").textContent = "—";
   $("journey-copy").textContent = "Loading your progress…";
   $("nearest-result").hidden = true;
+  $("revision-due-count").textContent = "—";
+  $("revision-next-time").textContent = "Checking schedule…";
+  $("revision-allowance").textContent = "—";
+  $("revision-window").textContent = "Checking allowance…";
+  $("revision-availability").textContent = "";
+  $("revision-correction").hidden = true;
+  $("revision-correct-word").textContent = "";
   $("from-input").value = "";
   $("to-input").value = "";
   searchInput.value = "";
@@ -388,8 +430,10 @@ function showTab(name, { focusHeading = false } = {}) {
   if (!state.session) return;
   const tab = PANELS.includes(name) ? name : "revise";
   const changed = state.tab !== tab;
+  if (changed && state.tab === "leaderboard") stopLeaderboard();
+  if (changed && state.tab === "revise") stopReadiness();
   state.tab = tab;
-  $("student-section-name").textContent = ({ revise: "Revise", surahs: "Surahs", progress: "Progress", leaderboard: "Leaderboard", snapshots: "Backups" })[tab];
+  $("student-section-name").textContent = ({ revise: "Revise", surahs: "Surahs", progress: "Progress", leaderboard: "Leaderboard" })[tab];
   if (changed) window.scrollTo({ top: 0, behavior: "auto" });
 
   for (const panel of $$(".panel")) {
@@ -413,8 +457,12 @@ function showTab(name, { focusHeading = false } = {}) {
 }
 
 function loadTab(tab) {
+  if (tab === "revise") { startReadiness(); return; }
+  if (tab === "leaderboard") {
+    startLeaderboard();
+    return;
+  }
   const loaders = {
-    revise: refreshProgress,
     surahs: async () => {
       await loadSurahList(searchInput.value);
       if (state.surah) await refreshSurah();
@@ -423,8 +471,6 @@ function loadTab(tab) {
       await refreshProgress();
       await loadHistory();
     },
-    leaderboard: loadLeaderboard,
-    snapshots: loadSnapshots,
   };
   if (state.session) run(null, loaders[tab]);
 }
@@ -463,14 +509,6 @@ document.addEventListener("keydown", event => {
   focusSearch();
 });
 
-function applyScale(index) {
-  scaleIndex = Math.min(TEXT_SCALES.length - 1, Math.max(0, index));
-  document.documentElement.style.setProperty("--scale", TEXT_SCALES[scaleIndex]);
-  localStorage.setItem(TEXT_SCALE_KEY, String(scaleIndex));
-}
-
-$("font-down").addEventListener("click", () => applyScale(scaleIndex - 1));
-$("font-up").addEventListener("click", () => applyScale(scaleIndex + 1));
 
 /* ==========================================================================
    Data loading
@@ -487,8 +525,13 @@ async function loadSyllabus() {
   }
 }
 
-async function refreshProgress() {
-  const data = await api("/progress", { token: state.session.token });
+async function refreshProgress({ signal } = {}) {
+  const session = state.session;
+  if (!session) return;
+  const seq = ++progressSeq;
+  const data = await api("/progress", { token: session.token, signal });
+  if (state.session !== session || seq !== progressSeq) return;
+  renderReadiness(data);
   $("stat-memorized").textContent = data.memorized;
   $("stat-forgotten").textContent = data.forgotten;
   $("stat-not").textContent = data.not_memorized;
@@ -500,6 +543,51 @@ async function refreshProgress() {
   renderEvents($("recent-list"), data.recent_events, "No activity yet.");
 }
 
+function renderReadiness(data) {
+  // Compatibility with older servers: show no invented numbers.
+  const ready = Number.isFinite(data.due_now);
+  $("revision-due-count").textContent = ready ? data.due_now : "—";
+  $("revision-next-time").textContent = !ready ? "Schedule unavailable" : data.due_now > 0
+    ? "Ready to revise" : data.next_due_minutes ? `Next ${relativeFromNow(data.next_due_minutes * 60000)} · ${dateTime(data.next_due_minutes * 60000)}` : "Memorize an ayah to begin";
+  $("revision-allowance").textContent = ready ? `${data.submissions_left} / ${data.submission_limit}` : "—";
+  $("revision-window").textContent = !ready ? "Allowance unavailable" : data.window_reset_at
+    ? `Resets ${relativeFromNow(data.window_reset_at * 1000)} · ${dateTime(data.window_reset_at * 1000)}` : "New window starts with your next answer";
+  $("revision-availability").textContent = !ready ? "" : data.maintenance_mode
+    ? "Maintenance mode: revisions are paused." : data.submissions_left === 0 ? "Answer limit reached. Wait for the window to reset." : "";
+}
+function stopReadiness() {
+  ++readinessGeneration;
+  clearTimeout(readinessTimer);
+  readinessTimer = null;
+  readinessController?.abort();
+  readinessController = null;
+}
+function startReadiness() {
+  stopReadiness();
+  if (!state.session || state.tab !== "revise" || document.hidden) return;
+  const generation = readinessGeneration, session = state.session;
+  const current = () => generation === readinessGeneration && state.session === session && state.tab === "revise" && !document.hidden;
+  const tick = async () => {
+    if (!current()) return;
+    const controller = new AbortController();
+    readinessController = controller;
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    try { await refreshProgress({ signal: controller.signal }); }
+    catch (error) {
+      if (current()) {
+        if (error.status === 401) fail(error);
+        else $("revision-availability").textContent = "Could not refresh schedule. Showing last known values.";
+      }
+    }
+    finally {
+      clearTimeout(timeout);
+      if (readinessController === controller) readinessController = null;
+      if (current()) readinessTimer = setTimeout(tick, READINESS_REFRESH_MS);
+    }
+  };
+  void tick();
+}
+
 async function refreshAll() {
   await refreshProgress();
   if (state.surah) await refreshSurah();
@@ -509,25 +597,233 @@ async function refreshAll() {
    Revise tab
    ========================================================================== */
 
-function closeQuiz() {
-  state.quiz = null;
-  quizForm.hidden = true;
-  quizInput.value = "";
+// Optional Arabic 101 unshifted letter mapping (not a full OS keyboard).
+const ARABIC_STANDARD_PAIRS = [
+  ["`", "ذ"], ["q", "ض"], ["w", "ص"], ["e", "ث"], ["r", "ق"], ["t", "ف"],
+  ["y", "غ"], ["u", "ع"], ["i", "ه"], ["o", "خ"], ["p", "ح"], ["[", "ج"], ["]", "د"],
+  ["a", "ش"], ["s", "س"], ["d", "ي"], ["f", "ب"], ["g", "ل"], ["h", "ا"],
+  ["j", "ت"], ["k", "ن"], ["l", "م"], [";", "ك"], ["'", "ط"],
+  ["z", "ئ"], ["x", "ء"], ["c", "ؤ"], ["v", "ر"], ["b", "لا"], ["n", "ى"],
+  ["m", "ة"], [",", "و"], [".", "ز"], ["/", "ظ"],
+];
+// Custom HifzHub phonetic layout: close sounds and Arabizi-style numbers.
+// Every key is a single unmodified physical key; all 38 on-screen keys
+// have distinct shortcuts. No Shift combinations or transliteration guesses.
+const ARABIC_PHONETIC_PAIRS = [
+  ["a", "ا"], ["b", "ب"], ["t", "ت"], ["c", "ث"], ["j", "ج"],
+  ["7", "ح"], ["5", "خ"], ["d", "د"], ["v", "ذ"], ["r", "ر"],
+  ["z", "ز"], ["s", "س"], ["x", "ش"], ["9", "ص"], ["8", "ض"],
+  ["6", "ط"], ["4", "ظ"], ["3", "ع"], ["g", "غ"], ["f", "ف"],
+  ["q", "ق"], ["k", "ك"], ["l", "ل"], ["m", "م"], ["n", "ن"],
+  ["h", "ه"], ["w", "و"], ["y", "ي"], ["2", "ء"], ["e", "ة"],
+  ["1", "أ"], ["i", "إ"], ["p", "آ"], ["0", "ٱ"],
+  ["u", "ى"], ["o", "ؤ"], [";", "ئ"], ["/", "لا"],
+];
+const ARABIC_MAIN_LETTERS = Array.from("ابتثجحخدذرزسشصضطظعغفقكلمنهويءة");
+const ARABIC_EXTRA_LETTERS = ["أ", "إ", "آ", "ٱ", "ى", "ؤ", "ئ", "لا"];
+const ARABIC_MAPS = { phonetic: new Map(ARABIC_PHONETIC_PAIRS), standard: new Map(ARABIC_STANDARD_PAIRS), off: new Map() };
+const arabicKeyboard = $("arabic-keyboard");
+const arabicMapMode = $("arabic-map-mode");
+const arabicKeyboardFeedback = $("arabic-keyboard-feedback");
+const arabicMappingPreference = "hifzhub-arabic-layout-v2";
+let quizInputValidationError = false;
+function showQuizInputError(message) {
+  quizInputValidationError = true;
+  setNotice(quizMessage, message, "error");
+  quizInput.focus({ preventScroll: true });
+  quizMessage.scrollIntoView({ block: "nearest" });
+}
+const graphemeSegmenter = typeof Intl.Segmenter === "function"
+  ? new Intl.Segmenter("ar", { granularity: "grapheme" }) : null;
+
+function canEditQuizAnswer() {
+  return Boolean(state.session && state.quiz && !quizOperation && !quizInput.disabled && !quizForm.hidden);
 }
 
-$("next-revision-btn").addEventListener("click", event => run(event.currentTarget, async () => {
-  const { revision, message } = await api("/revisions/next", { token: state.session.token });
-  closeQuiz();
+// selectionStart/End use logical UTF-16 offsets, even for right-to-left text.
+// setRangeText preserves the insertion point and replaces selected text.
+function replaceQuizSelection(text, start = quizInput.selectionStart, end = quizInput.selectionEnd) {
+  if (!canEditQuizAnswer()) return;
+  const value = quizInput.value;
+  const next = value.slice(0, start) + text + value.slice(end);
+  // Always allow deletions, including from an oversized pasted answer.
+  if (bytes(next.trim()) > MAX_ANSWER_BYTES && bytes(next) >= bytes(value)) {
+    arabicKeyboardFeedback.textContent = "The answer is too long. Delete some characters first.";
+    return;
+  }
+  quizInput.setRangeText(text, start, end, "end");
+  quizInput.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function deleteQuizCharacter() {
+  if (!canEditQuizAnswer()) return;
+  const start = quizInput.selectionStart;
+  const end = quizInput.selectionEnd;
+  if (start !== end) {
+    replaceQuizSelection("", start, end);
+  } else if (start > 0) {
+    const prefix = quizInput.value.slice(0, start);
+    let previous = start;
+    // Delete a grapheme (a letter and any attached marks), when supported.
+    if (graphemeSegmenter) {
+      for (const segment of graphemeSegmenter.segment(prefix)) previous = segment.index;
+    } else {
+      previous = start - Array.from(prefix).pop().length;
+    }
+    replaceQuizSelection("", previous, start);
+  }
+}
+
+function renderArabicKey(container, letter, physicalKey = "") {
+  const hint = physicalKey;
+  const button = h("button", {
+    class: "arabic-key", type: "button",
+    "aria-label": physicalKey ? `Arabic ${letter}, shortcut ${physicalKey}` : `Arabic ${letter}`,
+    title: physicalKey ? `${physicalKey} → ${letter}` : letter,
+    onclick: () => replaceQuizSelection(letter),
+  }, h("span", { class: "arabic-key-letter", lang: "ar", dir: "rtl" }, letter),
+    h("span", { class: "arabic-key-hint", "aria-hidden": "true" }, hint || ""));
+  container.append(button);
+}
+
+function renderArabicKeys() {
+  const map = ARABIC_MAPS[arabicMapMode.value];
+  const hints = new Map(Array.from(map, ([key, letter]) => [letter, key]));
+  for (const [id, letters] of [["arabic-keys", ARABIC_MAIN_LETTERS], ["arabic-extra-keys", ARABIC_EXTRA_LETTERS]]) {
+    const container = $(id);
+    container.replaceChildren();
+    for (const letter of letters) renderArabicKey(container, letter, hints.get(letter) || "");
+  }
+}
+
+// Mouse clicks on keys keep the input selection/focus. Touch and keyboard
+// activation remain native, so mobile keyboards and Tab navigation still work.
+arabicKeyboard.addEventListener("mousedown", event => {
+  if (event.button === 0 && event.target.closest("button") && document.activeElement === quizInput)
+    event.preventDefault();
+});
+$("arabic-clear").addEventListener("click", () => replaceQuizSelection("", 0, quizInput.value.length));
+$("arabic-space").addEventListener("click", () => replaceQuizSelection(" "));
+$("arabic-backspace").addEventListener("click", deleteQuizCharacter);
+
+try {
+  const stored = localStorage.getItem(arabicMappingPreference);
+  arabicMapMode.value = Object.hasOwn(ARABIC_MAPS, stored) ? stored :
+    localStorage.getItem("hifzhub-arabic-key-mapping") === "off" ? "off" : "phonetic";
+} catch { arabicMapMode.value = "phonetic"; }
+function syncArabicMapping() {
+  const mode = arabicMapMode.value;
+  $("arabic-map-status").textContent = mode === "phonetic"
+    ? "a → ا · b → ب · t → ت. Every letter uses one key; no Shift needed."
+    : mode === "standard" ? "Standard unshifted Arabic 101 letter positions."
+      : "Mapping off. Type with your native Arabic keyboard or click the letters.";
+  renderArabicKeys();
+}
+arabicMapMode.addEventListener("change", () => {
+  try { localStorage.setItem(arabicMappingPreference, arabicMapMode.value); }
+  catch { /* Storage may be disabled; typing still works. */ }
+  syncArabicMapping();
+  if (matchMedia("(pointer: fine)").matches) quizInput.focus({ preventScroll: true });
+});
+syncArabicMapping();
+
+quizInput.addEventListener("keydown", event => {
+  // Never remap browser shortcuts, IME composition, or native Arabic input.
+  const mode = arabicMapMode.value;
+  if (mode === "off" || !canEditQuizAnswer() || event.defaultPrevented ||
+    event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return;
+  const key = event.key.toLowerCase();
+  const map = ARABIC_MAPS[mode];
+  const letter = map.get(key);
+  if (!letter) {
+    if (mode === "phonetic" && /^[a-z0-9]$/.test(key)) {
+      event.preventDefault();
+      arabicKeyboardFeedback.textContent = `No shortcut for ${key.toUpperCase()}. Choose a labelled letter on the keyboard.`;
+    }
+    return;
+  }
+  event.preventDefault();
+  replaceQuizSelection(letter);
+});
+quizInput.addEventListener("input", () => {
+  if (quizInputValidationError) {
+    quizInputValidationError = false;
+    setNotice(quizMessage);
+  }
+  arabicKeyboardFeedback.textContent = bytes(quizInput.value.trim()) > MAX_ANSWER_BYTES
+    ? "The answer is too long. Delete some characters first." : "";
+});
+
+function closeQuiz() {
+  state.quiz = null;
+  $("next-revision-btn").textContent = "Get next revision";
+  quizForm.hidden = true;
+  $("quiz-context").textContent = "";
+  $("arabic-more").open = false;
+  quizInput.value = "";
+  quizInputValidationError = false;
+  arabicKeyboardFeedback.textContent = "";
+}
+
+function setQuizBusy(busy) {
+  $("next-revision-btn").disabled = busy;
+  quizForm.querySelector('button[type="submit"]').disabled = busy;
+  quizInput.disabled = busy;
+  arabicKeyboard.disabled = busy;
+}
+
+// One quiz request at a time; ignore any response from a signed-out session.
+async function runQuiz(action) {
+  if (!state.session || quizOperation) return;
+  const session = state.session;
+  const operation = {};
+  quizOperation = operation;
+  setQuizBusy(true);
+  const current = () => state.session === session && quizOperation === operation;
+  try {
+    await action(session.token, current);
+  } catch (error) {
+    if (current()) fail(error, quizMessage);
+  } finally {
+    if (quizOperation === operation) {
+      quizOperation = null;
+      setQuizBusy(false);
+    }
+  }
+}
+
+$("next-revision-btn").addEventListener("click", () => runQuiz(async (token, current) => {
+  const { revision, message } = await api("/revisions/next", { token });
+  if (!current()) return;
   if (!revision) {
+    closeQuiz();
     setNotice(quizMessage, message || "No revisions due right now.");
     return;
   }
-  state.quiz = { id: revision.id, surah: revision.surah, ayahNumber: revision.ayah_number };
+  if (!revision.quiz_id) throw new Error("The server needs the updated revision API.");
+  if (state.quiz?.quizId === revision.quiz_id) {
+    setNotice(quizMessage, "Continue your current revision. The question has not changed.");
+    return;
+  }
+  closeQuiz();
+  $("revision-correction").hidden = true;
+  $("revision-correct-word").textContent = "";
+  $("next-revision-btn").textContent = "Continue current revision";
+  state.quiz = { id: revision.id, quizId: revision.quiz_id, surah: revision.surah, ayahNumber: revision.ayah_number };
   renderMasked($("quiz-text"), revision.masked_text);
   quizForm.hidden = false;
-  setNotice(quizMessage, `${surahName(revision.surah)}, ayah ${revision.ayah_number}. Type the hidden word.`);
-  quizInput.focus();
-}, quizMessage));
+  $("quiz-context").textContent = `${surahName(revision.surah)} · Ayah ${revision.ayah_number}`;
+  setNotice(quizMessage);
+  // Focus after runQuiz re-enables the input, not while it is disabled.
+  requestAnimationFrame(() => {
+    if (state.session?.token === token && state.quiz?.quizId === revision.quiz_id && state.tab === "revise") {
+      // Bring the entire question into view, rather than jumping to the input
+      // and leaving the ayah above the viewport. Avoid mobile keyboard pop-up.
+      if (matchMedia("(pointer: fine)").matches) quizInput.focus({ preventScroll: true });
+      quizForm.scrollIntoView({ block: "start", behavior: "auto" });
+    }
+  });
+}));
 
 quizForm.addEventListener("submit", event => {
   event.preventDefault();
@@ -538,46 +834,70 @@ quizForm.addEventListener("submit", event => {
     return;
   }
   if (!answer) {
-    setNotice(quizMessage, "Type the missing word first.", "error");
+    showQuizInputError("Type the missing word first.");
+    return;
+  }
+  // Catch accidental Latin typing or an answer containing only marks before
+  // submitting a graded attempt. Real Arabic answers are still graded by C++.
+  const hasArabicLetter = Array.from(answer).some(c => /\p{Script=Arabic}/u.test(c) && /\p{Letter}/u.test(c));
+  if (!hasArabicLetter || /\p{Script=Latin}/u.test(answer) || /\s/u.test(answer)) {
+    showQuizInputError("Enter one Arabic word using the Arabic keyboard. Harakat are optional.");
     return;
   }
   if (bytes(answer) > MAX_ANSWER_BYTES) {
-    setNotice(quizMessage, "That answer is too long.", "error");
+    showQuizInputError("That answer is too long.");
     return;
   }
 
-  run(event.submitter, async () => {
+  quizInputValidationError = false;
+  runQuiz(async (token, current) => {
     try {
       const result = await api(`/revisions/${quiz.id}/answer`, {
         method: "POST",
-        token: state.session.token,
-        form: { answer },
+        token,
+        form: { answer, quiz_id: quiz.quizId },
       });
+      if (!current()) return;
       closeQuiz();
+      $("revision-correction").hidden = result.correct || !result.expected_word;
+      $("revision-correct-word").textContent = result.expected_word || "";
+      const due = result.correct && result.due_minutes
+        ? ` Scheduled for ${dateTime(result.due_minutes * 60000)}.` : "";
+      const remaining = result.submissions_left;
       setNotice(
         quizMessage,
-        `${result.message} ${result.submissions_left} quiz answers left in this window.`,
+        `${result.message}${due} ${remaining} quiz answer${remaining === 1 ? "" : "s"} left in this window.`,
         result.correct ? "success" : "error",
       );
       await refreshAll();
     } catch (error) {
+      if (!current()) return;
       if (error.status === 409) closeQuiz();
+      if (error.status === 429 || error.status === 423) await refreshProgress().catch(() => { });
       throw error;
     }
-  }, quizMessage);
+  });
 });
 
 $("undo-btn").addEventListener("click", event => run(event.currentTarget, async () => {
-  await api("/undo", { method: "POST", token: state.session.token });
+  const session = state.session;
+  const result = await api("/undo", { method: "POST", token: session.token });
+  if (state.session !== session) return;
+  if (state.quiz?.id === result.ayah_id) {
+    closeQuiz();
+    setNotice(quizMessage, "That revision changed. Get the next revision again.");
+  }
   setNotice(appMessage, "Last change undone.", "success");
   await refreshAll();
 }));
 
 $("nearest-btn").addEventListener("click", event => run(event.currentTarget, async () => {
+  const session = state.session;
   const result = await api("/ayahs/nearest", {
-    token: state.session.token,
+    token: session.token,
     query: { from: state.lastAyahId },
   });
+  if (state.session !== session) return;
   state.lastAyahId = result.id;
 
   const target = { number: result.surah, name: surahName(result.surah) };
@@ -604,22 +924,22 @@ $("nearest-btn").addEventListener("click", event => run(event.currentTarget, asy
 
 const normalizeName = text => text.toLowerCase().replace(/[^a-z]/g, "");
 
-// Uses the server's prefix search first. If that finds nothing, it falls back to a
-// match anywhere in the name, so "falaq" still finds Al-Falaq.
+// Use the server BST prefix matches first, then supplement with fragments
+// in the public name list, without repeating a result.
 async function findSurahs(text) {
   const query = text.trim().slice(0, MAX_SEARCH_CHARS);
   if (!query) return state.surahs;
   const { surahs } = await api("/surahs/search", { query: { name: query } });
-  if (surahs.length) return surahs;
   const needle = normalizeName(query);
-  if (!needle) return [];
-  return state.surahs.filter(surah => normalizeName(surah.name).includes(needle));
+  if (!needle) return surahs;
+  const seen = new Set(surahs.map(surah => surah.number));
+  return [...surahs, ...state.surahs.filter(surah => !seen.has(surah.number) && normalizeName(surah.name).includes(needle))];
 }
 
 async function loadSurahList(text = "") {
-  const seq = ++searchSeq;
+  const seq = ++searchSeq, session = state.session;
   const surahs = await findSurahs(text);
-  if (seq !== searchSeq) return; // a newer search has started
+  if (seq !== searchSeq || state.session !== session) return; // a newer search has started
   renderSurahGrid(surahs);
 }
 
@@ -666,7 +986,11 @@ searchInput.addEventListener("keydown", event => {
 $("search-clear").addEventListener("click", clearSearch);
 
 async function openSurah(surah) {
+  const session = state.session;
+  if (!session) return;
   state.surah = surah;
+  $("reset-surah-btn").disabled = true;
+  $("reset-eligibility").textContent = "Checking revision cycle…";
   for (const chip of $$(".surah-chip")) {
     chip.setAttribute("aria-pressed", String(Number(chip.dataset.number) === surah.number));
   }
@@ -674,23 +998,29 @@ async function openSurah(surah) {
   $("surah-heading").textContent = surah.name;
   $("surah-meta").textContent = `Surah ${surah.number}`;
   await refreshSurah();
+  if (state.session !== session || state.surah !== surah || state.tab !== "surahs") return;
   $("surah-heading").focus({ preventScroll: true });
   $("surah-detail").scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
 }
 
 async function refreshSurah() {
   const surah = state.surah;
-  if (!surah) return;
-  const token = state.session.token;
+  if (!surah || !state.session) return;
+  const token = state.session.token, seq = ++surahSeq;
   const [mastery, list] = await Promise.all([
     api(`/surahs/${surah.number}/mastery`, { token }),
     api(`/surahs/${surah.number}/ayahs`, { token, query: { sort: state.sort } }),
   ]);
-  if (state.surah?.number !== surah.number) return; // the student moved on
+  if (state.session?.token !== token || state.surah !== surah || seq !== surahSeq) return; // newer request or session
 
   $("mastery-percent").textContent = `${mastery.percent}%`;
   $("mastery-fill").style.width = `${mastery.percent}%`;
   $("mastery-count").textContent = `${mastery.memorized} of ${mastery.total} ayat memorized`;
+  const canReset = mastery.reset_allowed === true;
+  $("reset-surah-btn").disabled = !canReset || resetInProgress;
+  $("reset-eligibility").textContent = canReset
+    ? "Initial revision cycle complete. You may restart this Surah or continue revising."
+    : `${mastery.cycle_completed ?? 0} of ${mastery.total} ayat have completed all ${mastery.cycle_required ?? 5} initial revisions. Restart unlocks when every ayah completes the cycle.`;
   renderAyahs(list.ayahs);
 }
 
@@ -699,22 +1029,35 @@ $("sort-select").addEventListener("change", event => {
   run(null, refreshSurah);
 });
 
-$("reset-surah-btn").addEventListener("click", async event => {
+let resetInProgress = false;
+$("reset-surah-btn").addEventListener("click", async () => {
   const surah = state.surah;
-  if (!surah) return;
-  const confirmed = await askConfirm({
-    title: `Reset ${surah.name}?`,
-    text: "Every ayah in this Surah goes back to Not Memorized. The history log keeps the record.",
-    label: "Reset Surah",
-    danger: true,
-  });
-  if (!confirmed) return;
-
-  await run(event.currentTarget, async () => {
-    const result = await api(`/surahs/${surah.number}/reset`, { method: "POST", token: state.session.token });
-    setNotice(appMessage, `Reset ${result.reset} ayat in ${surah.name}.`, "success");
-    await refreshAll();
-  });
+  const token = state.session?.token;
+  if (!surah || !token || resetInProgress || $("reset-surah-btn").disabled) return;
+  resetInProgress = true;
+  $("reset-surah-btn").disabled = true;
+  try {
+    const confirmed = await askConfirm({
+      title: `Restart ${surah.name}?`,
+      text: "Every ayah returns to Not Memorized. Earned points and history stay. You may earn memorization points again in the new cycle.",
+      label: "Restart Surah",
+      danger: true,
+    });
+    if (!confirmed || state.session?.token !== token || state.surah !== surah) return;
+    await run(null, async () => {
+      const result = await api(`/surahs/${surah.number}/reset`, { method: "POST", token });
+      if (state.session?.token !== token) return;
+      if (state.quiz?.surah === surah.number) {
+        closeQuiz();
+        setNotice(quizMessage, "The Surah was restarted. Get the next revision again.");
+      }
+      setNotice(appMessage, `Restarted ${result.reset} ayat in ${surah.name}. Earned points retained.`, "success");
+      await refreshProgress();
+    });
+  } finally {
+    resetInProgress = false;
+    if (state.session?.token === token && state.surah) await run(null, refreshSurah);
+  }
 });
 
 function renderAyahs(ayahs) {
@@ -761,7 +1104,9 @@ function ayahCard(ayah) {
 
 async function markMemorized(ayah, control) {
   await run(control, async () => {
-    const result = await api(`/ayahs/${ayah.id}/memorize`, { method: "POST", token: state.session.token });
+    const session = state.session;
+    const result = await api(`/ayahs/${ayah.id}/memorize`, { method: "POST", token: session.token });
+    if (state.session !== session) return;
     state.lastAyahId = ayah.id;
     setNotice(
       appMessage,
@@ -769,7 +1114,7 @@ async function markMemorized(ayah, control) {
       "success",
     );
     await refreshAll();
-    focusAyah(ayah.id);
+    if (state.session === session && state.tab === "surahs") focusAyah(ayah.id);
   });
 }
 
@@ -796,6 +1141,8 @@ function toSeconds(value) {
 }
 
 async function loadHistory() {
+  const session = state.session, seq = ++historySeq;
+  if (!session) return;
   const fromValue = $("from-input").value;
   const toValue = $("to-input").value;
   const from = toSeconds(fromValue);
@@ -806,7 +1153,8 @@ async function loadHistory() {
     return;
   }
 
-  const { history } = await api("/history", { token: state.session.token, query: { from, to } });
+  const { history } = await api("/history", { token: session.token, query: { from, to } });
+  if (state.session !== session || seq !== historySeq) return;
   const events = history.map(normalizeHistory).reverse(); // newest first
 
   const passes = events.filter(event => event.event === "quiz_pass").length;
@@ -817,7 +1165,7 @@ async function loadHistory() {
 
   const count = events.length;
   const summary = `${count} ${count === 1 ? "event" : "events"} ${fromValue || toValue ? "in this period" : "in total"}.`;
-  setNotice(historyMessage, summary);
+  setNotice(historyMessage, summary + (count > 200 ? " Showing the latest 200 events." : ""));
 
   renderEvents($("history-list"), events.slice(0, 200), "No activity in this period.");
 }
@@ -852,78 +1200,82 @@ function renderEvents(list, events, emptyText) {
    Leaderboard tab
    ========================================================================== */
 
-async function loadLeaderboard() {
-  const { leaders } = await api("/leaderboard", { token: state.session.token });
-  const me = state.session.username;
-  $("leaderboard-list").replaceChildren(...(leaders.length
-    ? leaders.map(row => h("li", { class: row.username === me ? "lb-row me" : "lb-row" },
-      h("span", { class: "lb-rank" }, `#${row.rank}`),
-      h("span", {}, row.username, row.username === me ? h("span", { class: "you-tag" }, "You") : null),
-      h("span", { class: "lb-points" }, `${row.points} pts`)))
-    : [h("li", { class: "muted" }, "No points yet.")]));
+function stopLeaderboard() {
+  ++leaderboardGeneration;
+  clearTimeout(leaderboardTimer);
+  leaderboardTimer = null;
+  leaderboardController?.abort();
+  leaderboardController = null;
 }
 
-/* ==========================================================================
-   Backups tab
-   The snapshot routes are part of the spec. If the server does not offer them
-   yet, the tab says so instead of failing.
-   ========================================================================== */
+function leaderboardActive() {
+  return Boolean(state.session) && state.tab === "leaderboard" && !document.hidden;
+}
 
-async function loadSnapshots() {
+function startLeaderboard() {
+  stopLeaderboard();
+  if (!leaderboardActive()) return;
+  leaderboardRetry = LEADERBOARD_REFRESH_MS;
+  $("leaderboard-status").textContent = "Checking latest rankings…";
+  void pollLeaderboard(leaderboardGeneration, state.session);
+}
+
+async function pollLeaderboard(generation, session) {
+  const current = () => generation === leaderboardGeneration &&
+    state.session === session && leaderboardActive();
+  if (!current()) return;
+  const controller = new AbortController();
+  leaderboardController = controller;
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  let delay = LEADERBOARD_REFRESH_MS;
   try {
-    const { snapshots = [] } = await api("/snapshots", { token: state.session.token });
-    $("snapshot-btn").disabled = false;
-    $("snapshot-list").replaceChildren(...(snapshots.length
-      ? snapshots.map(snapshotItem)
-      : [h("li", { class: "muted" }, "No backups yet.")]));
+    const { leaders } = await api("/leaderboard", { token: session.token, signal: controller.signal });
+    if (!current()) return;
+    if (!Array.isArray(leaders)) throw new Error("Invalid leaderboard response.");
+    const signature = JSON.stringify(leaders);
+    if (signature !== leaderboardSignature) {
+      const me = session.username;
+      $("leaderboard-list").replaceChildren(...(leaders.length
+        ? leaders.map(row => h("li", { class: row.username === me ? "lb-row me" : "lb-row" },
+          h("span", { class: "lb-rank" }, `#${row.rank}`),
+          h("span", {}, row.username, row.username === me ? h("span", { class: "you-tag" }, "You") : null),
+          h("span", { class: "lb-points" }, `${row.points} pts`)))
+        : [h("li", { class: "muted" }, "No points yet.")]));
+      leaderboardSignature = signature;
+    }
+    leaderboardRetry = LEADERBOARD_REFRESH_MS;
+    $("leaderboard-status").textContent = `Live · Checked ${new Date().toLocaleTimeString()}`;
   } catch (error) {
-    if (error.status !== 404) throw error;
-    $("snapshot-btn").disabled = true;
-    $("snapshot-list").replaceChildren(h("li", { class: "muted" }, "Backups are not available on this server yet."));
+    if (!current()) return;
+    if (error.status === 401) {
+      endSession("Your session has ended. Please log in again.", "error");
+      return;
+    }
+    leaderboardRetry = Math.min(LEADERBOARD_MAX_RETRY_MS, leaderboardRetry * 2);
+    delay = leaderboardRetry;
+    $("leaderboard-status").textContent = leaderboardSignature === null
+      ? `Could not load rankings. Retrying in ${delay / 1000}s.`
+      : `Connection unavailable. Showing last known rankings. Retrying in ${delay / 1000}s.`;
+  } finally {
+    clearTimeout(timeout);
+    if (leaderboardController === controller) leaderboardController = null;
+    // Schedule only after this request finishes: no overlapping polls.
+    if (current()) leaderboardTimer = setTimeout(() => pollLeaderboard(generation, session), delay);
   }
 }
 
-function snapshotItem(snapshot) {
-  const id = snapshot.snapshot_id ?? snapshot.id;
-  const time = snapshot.timestamp ?? snapshot.time;
-  const label = time ? `Saved ${dateTime(time * 1000)}` : `Backup ${id}`;
-  return h("li", { class: "event" },
-    h("span", {}, label),
-    h("button", {
-      class: "btn btn-ghost btn-sm",
-      type: "button",
-      "aria-label": `Restore ${label}`,
-      onclick: event => restoreSnapshot(id, event.currentTarget),
-    }, "Restore"));
-}
-
-$("snapshot-btn").addEventListener("click", event => run(event.currentTarget, async () => {
-  await api("/snapshots", { method: "POST", token: state.session.token });
-  setNotice(appMessage, "Backup saved.", "success");
-  await loadSnapshots();
-}));
-
-async function restoreSnapshot(id, control) {
-  const confirmed = await askConfirm({
-    title: "Restore this backup?",
-    text: "Your current progress is replaced by the saved copy. The restore is recorded in your history.",
-    label: "Restore",
-    danger: true,
-  });
-  if (!confirmed) return;
-
-  await run(control, async () => {
-    await api(`/snapshots/${id}/restore`, { method: "POST", token: state.session.token });
-    setNotice(appMessage, "Backup restored.", "success");
-    await refreshAll();
-  });
-}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { stopLeaderboard(); stopReadiness(); }
+  else if (leaderboardActive()) startLeaderboard();
+  else if (state.tab === "revise") startReadiness();
+});
 
 /* ==========================================================================
    Start-up
    ========================================================================== */
 
-applyScale(Number(localStorage.getItem(TEXT_SCALE_KEY)) || 1);
+// Remove the obsolete preference from earlier versions.
+try { localStorage.removeItem("hifzhub-text-scale"); } catch (_) { /* optional storage */ }
 setAuthMode("login");
 
 const savedSession = readSavedSession();

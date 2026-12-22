@@ -49,6 +49,8 @@ namespace
     void update_rank(ServerState &state, const std::string &username,
                      uint32_t old_points, uint32_t new_points)
     {
+        if (old_points == new_points)
+            return;
         state.leaderboard.remove(RankKey{old_points, username});
         state.leaderboard.insert(RankKey{new_points, username});
     }
@@ -77,7 +79,11 @@ namespace
 
         user.header = header;
         user.progress[ayah_id] = progress;
-        remember_event(state.runtime[id], event);
+        auto &runtime = state.runtime[id];
+        ++runtime.progress_version[ayah_id];
+        if (runtime.quiz_ayah == static_cast<int>(ayah_id))
+            runtime.clear_quiz();
+        remember_event(runtime, event);
         return true;
     }
 
@@ -105,6 +111,7 @@ namespace
         user.header.submissions_left = static_cast<uint16_t>(state.config.max_submissions_per_window);
         user.header.is_admin = state.users.empty() ? UserRole::Admin : UserRole::Student;
         user.header.window_start = now_seconds();
+        save_quiz_usage(user.header, 0);
 
         if (state.sessions.count(request.token))
         {
@@ -123,7 +130,8 @@ namespace
         state.sessions.emplace(request.token, id);
         request.status = StatusCode::Created_201;
         request.response = "{\"student_id\":" + std::to_string(id) +
-                           ",\"token\":\"" + request.token + "\"}";
+                           ",\"token\":\"" + request.token + "\",\"is_admin\":" +
+                           std::to_string(static_cast<unsigned>(user.header.is_admin)) + "}";
     }
 
     void memorize(ServerState &state, MutationRequest &request)
@@ -142,24 +150,22 @@ namespace
         }
 
         const uint64_t now = now_seconds();
-        const uint32_t interval_days = state.config.revision_intervals_days[0];
+        const uint32_t interval_minutes = state.config.revision_intervals_minutes[0];
 
         UserHeader header = user.header;
-        if (before.status == STATUS_NOT_MEMORIZED)
-        {
-            header.points = add_points(header.points, state.config.points_per_new_ayah);
-        }
+        // New or forgotten ayat earn the memorization reward.
+        header.points = add_points(header.points, state.config.points_per_new_ayah);
         // The points this click earns. Undo takes back exactly these.
         const uint32_t awarded = header.points - user.header.points;
 
         AyahProgress after = before;
         after.status = STATUS_MEMORIZED;
         after.streak = 0;
-        after.due_minutes = schedule_due(now, interval_days, before.fail_count,
+        after.due_minutes = schedule_due(now, interval_minutes, before.fail_count,
                                          state.config.weak_ayah_priority_boost);
 
         const HistoryRecord event{now, *id, ayah_id, EVENT_MEMORIZE,
-                                  HistoryResult::Success, interval_days, 0};
+                                  HistoryResult::Success, interval_minutes / MINUTES_PER_DAY, interval_minutes};
 
         if (!commit_progress(state, *id, ayah_id, header, after, event))
         {
@@ -167,7 +173,7 @@ namespace
         }
 
         runtime.revisions.push(RevisionEntry{after.due_minutes, ayah_id});
-        runtime.undo.push(UndoEntry{ayah_id, before, after, awarded});
+        runtime.undo.push(UndoEntry{ayah_id, before, after, awarded, runtime.progress_version[ayah_id]});
 
         ok(request, "{\"status\":\"Memorized\",\"due_minutes\":" +
                         std::to_string(after.due_minutes) +
@@ -184,40 +190,56 @@ namespace
         auto &runtime = state.runtime[*id];
         const uint16_t ayah_id = request.ayah_id;
 
-        if (runtime.quiz_ayah != static_cast<int>(ayah_id))
+        // An older browser tab must not answer a newer challenge for the same ayah.
+        if (runtime.quiz_ayah != static_cast<int>(ayah_id) ||
+            runtime.quiz_id.empty() || request.quiz_id != runtime.quiz_id)
         {
-            return error(request, StatusCode::Conflict_409, "Load the next revision before answering.");
+            return error(request, StatusCode::Conflict_409, "This quiz is outdated. Get the next revision again.");
         }
         const AyahProgress before = user.progress[ayah_id];
-        if (before.status != STATUS_MEMORIZED)
-        {
-            return error(request, StatusCode::Conflict_409, "This ayah is no longer due for revision.");
-        }
-
         const uint64_t now = now_seconds();
-        UserHeader header = user.header;
-
-        // Quiz allowance: a new window restores it.
-        if (now >= header.window_start + state.config.window_duration_seconds)
+        discard_stale(user, runtime.revisions);
+        if (before.status != STATUS_MEMORIZED ||
+            before.due_minutes != runtime.quiz_due_minutes ||
+            before.due_minutes > now / 60 || runtime.revisions.empty() ||
+            runtime.revisions.top().ayah_id != ayah_id ||
+            runtime.revisions.top().due_minutes != before.due_minutes)
         {
-            header.window_start = now;
-            header.submissions_left = static_cast<uint16_t>(state.config.max_submissions_per_window);
+            runtime.clear_quiz();
+            return error(request, StatusCode::Conflict_409, "This revision is no longer current. Get the next revision again.");
         }
-        if (header.submissions_left == 0)
-        {
-            return error(request, StatusCode::TooManyRequests_429,
-                         "No quiz answers left in this window.");
-        }
-        --header.submissions_left;
 
-        // Check against the normalized copy stored in ayahs.bin.
-        const auto words = split_words(state.ayahs[ayah_id].normalized_text);
+        // Grade the exact display word that was hidden, not a potentially
+        // misaligned normalized copy. Invalid input does not use an attempt.
+        if (!valid_revision_answer(request.answer))
+            return error(request, StatusCode::BadRequest_400, "Type one Arabic word. Harakat are optional.");
+        const auto display = std::string_view(state.ayahs[ayah_id].text);
+        const auto words = split_words(display);
+        const auto positions = answerable_positions(display);
         const std::size_t blank = static_cast<std::size_t>(runtime.quiz_blank);
-        const bool correct = runtime.quiz_blank >= 0 && blank < words.size() &&
-                             normalize_answer(request.answer) == words[blank];
+        if (runtime.quiz_blank < 0 || blank >= positions.size())
+        {
+            runtime.clear_quiz();
+            return error(request, StatusCode::InternalServerError_500, "Invalid revision question. Get a new revision.");
+        }
+        const auto &expected_word = words[positions[blank]];
+        const bool correct = revision_answer_matches(request.answer, expected_word);
 
-        runtime.quiz_ayah = -1; // one attempt per quiz
-        runtime.quiz_blank = -1;
+        // Count used answers, not an allowance calculated under an old limit.
+        // Current settings take effect at the next answer; the tagged header
+        // persists the count. A rejected answer consumes nothing.
+        UserHeader header = user.header;
+        const auto allowance = quiz_allowance(header, runtime, state.config, now);
+        uint64_t used = allowance.used;
+        if (allowance.resets_at == 0)
+            header.window_start = now;
+        const uint32_t limit = state.config.max_submissions_per_window;
+        if (allowance.remaining == 0)
+            return error(request, StatusCode::TooManyRequests_429,
+                         "No quiz answers left in this window. Try again after the window resets.");
+        ++used;
+        header.submissions_left = static_cast<uint16_t>(limit - used);
+        save_quiz_usage(header, static_cast<uint32_t>(used));
 
         AyahProgress after = before;
         HistoryRecord event{now, *id, ayah_id, EVENT_QUIZ_FAIL, HistoryResult::Failure, 0, 0};
@@ -230,13 +252,13 @@ namespace
             after.last_result = RevisionResult::Pass;
             header.points = add_points(header.points, state.config.points_per_revision);
 
-            const uint32_t interval_days = interval_days_for_streak(state.config, after.streak);
-            after.due_minutes = schedule_due(now, interval_days, after.fail_count,
+            const uint32_t interval_minutes = interval_minutes_for_streak(state.config, after.streak);
+            after.due_minutes = schedule_due(now, interval_minutes, after.fail_count,
                                              state.config.weak_ayah_priority_boost);
 
             event = HistoryRecord{now, *id, ayah_id, EVENT_QUIZ_PASS,
-                                  HistoryResult::Success, interval_days, 0};
-            message = "Correct. Next revision in " + std::to_string(interval_days) + " days.";
+                                  HistoryResult::Success, interval_minutes / MINUTES_PER_DAY, interval_minutes};
+            message = "Correct. Next revision in about " + revision_delay_text(after.due_minutes, now) + ".";
         }
         else
         {
@@ -255,6 +277,9 @@ namespace
             return storage_error(state, request);
         }
 
+        runtime.window_submissions_used = used;
+        // Remove the answered heap entry; other obsolete entries remain lazy-deleted.
+        runtime.revisions.pop();
         if (correct)
         {
             runtime.revisions.push(RevisionEntry{after.due_minutes, ayah_id});
@@ -263,8 +288,10 @@ namespace
         ok(request, "{\"correct\":" + std::string(correct ? "true" : "false") +
                         ",\"status\":" + json::quote(correct ? "Memorized" : "Forgotten") +
                         ",\"message\":" + json::quote(message) +
+                        ",\"expected_word\":" + json::quote(expected_word) +
                         ",\"points\":" + std::to_string(header.points) +
-                        ",\"submissions_left\":" + std::to_string(header.submissions_left) + "}");
+                        ",\"submissions_left\":" + std::to_string(header.submissions_left) +
+                        ",\"due_minutes\":" + std::to_string(after.due_minutes) + "}");
     }
 
     void undo(ServerState &state, MutationRequest &request)
@@ -275,21 +302,20 @@ namespace
 
         auto &user = state.users[*id];
         auto &runtime = state.runtime[*id];
+        // Discard obsolete undo entries until the most recent valid click.
+        while (!runtime.undo.empty())
+        {
+            const auto &candidate = runtime.undo.top();
+            const auto &current = user.progress[candidate.ayah_id];
+            if (runtime.progress_version[candidate.ayah_id] == candidate.progress_version &&
+                current.status == candidate.after.status && current.due_minutes == candidate.after.due_minutes)
+                break;
+            runtime.undo.pop();
+        }
         if (runtime.undo.empty())
-        {
-            return error(request, StatusCode::Conflict_409, "Nothing to undo.");
-        }
-
+            return error(request, StatusCode::Conflict_409, "No unchanged memorization action can be undone.");
         const UndoEntry entry = runtime.undo.top();
-        runtime.undo.pop(); // Removed even if refused, so a stale entry cannot block the stack.
-
-        // Only undo if the ayah is still in the state the memorize click left it in.
-        const AyahProgress &current = user.progress[entry.ayah_id];
-        if (current.status != entry.after.status ||
-            current.due_minutes != entry.after.due_minutes)
-        {
-            return error(request, StatusCode::Conflict_409, "That change can no longer be undone.");
-        }
+        runtime.undo.pop();
 
         // Take back only the points this click gave. Points from later quiz answers stay.
         UserHeader header = user.header;
@@ -304,6 +330,9 @@ namespace
         {
             return storage_error(state, request);
         }
+
+        if (entry.before.status == STATUS_MEMORIZED)
+            runtime.revisions.push(RevisionEntry{entry.before.due_minutes, entry.ayah_id});
 
         ok(request, "{\"ayah_id\":" + std::to_string(entry.ayah_id) +
                         ",\"points\":" + std::to_string(header.points) + "}");
@@ -338,15 +367,19 @@ namespace
         if (!surah)
             return error(request, StatusCode::NotFound_404, "Surah not found.");
 
-        // Collect the ayat that are not already Not Memorized (DFS post-order).
+        // Validate every ayah before making any changes (DFS post-order).
         std::vector<uint16_t> ayah_ids;
+        bool complete = true;
         Syllabus::postorder(surah, [&](const SyllabusNode *node)
                             {
-            if (node->kind == SyllabusNode::AYAH &&
-                state.users[*id].progress[node->ayah_id].status != STATUS_NOT_MEMORIZED)
-            {
-                ayah_ids.push_back(node->ayah_id);
-            } });
+            if (node->kind != SyllabusNode::AYAH)
+                return;
+            ayah_ids.push_back(node->ayah_id);
+            if (!revision_cycle_complete(state.users[*id].progress[node->ayah_id]))
+                complete = false; });
+        if (ayah_ids.empty() || !complete)
+            return error(request, StatusCode::Conflict_409,
+                         "Complete five correct revisions for every ayah before resetting this Surah.");
 
         const uint64_t now = now_seconds();
         for (uint16_t ayah_id : ayah_ids)
@@ -360,7 +393,10 @@ namespace
                 return storage_error(state, request);
         }
 
-        ok(request, "{\"reset\":" + std::to_string(ayah_ids.size()) + "}");
+        // Earned points survive reset; a new cycle can earn rewards again.
+        // commit_progress records the reset and invalidates stale quiz/undo state.
+        ok(request, "{\"reset\":" + std::to_string(ayah_ids.size()) +
+                        ",\"points\":" + std::to_string(state.users[*id].header.points) + "}");
     }
 
     void handle_mutation(ServerState &state, MutationRequest &request)
@@ -369,6 +405,7 @@ namespace
 
         if (request.type == MutationType::Logout)
         {
+            // Open questions belong to the account, not a browser session.
             state.sessions.erase(request.token);
             ok(request, "{}");
         }

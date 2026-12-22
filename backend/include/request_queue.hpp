@@ -32,6 +32,7 @@ struct MutationRequest
     uint16_t ayah_id = 0;
     uint16_t surah = 0;  // Surah number, for ResetSurah
     std::string answer;  // typed word, for Answer
+    std::string quiz_id; // identifies the exact revision challenge
     SystemConfig config; // new settings, for UpdateConfig
 
     httplib::StatusCode status = httplib::StatusCode::InternalServerError_500;

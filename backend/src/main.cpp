@@ -166,7 +166,8 @@ namespace
         c.weak_ayah_priority_boost = number("weak_ayah_priority_boost", 0, 1440);
         for (std::size_t i = 0; i < REVISION_STEP_COUNT; ++i)
         {
-            c.revision_intervals_days[i] = number("interval_" + std::to_string(i + 1), 0, 3650);
+            c.revision_intervals_minutes[i] = number("interval_" + std::to_string(i + 1) + "_minutes",
+                                                     MIN_REVISION_DELAY_MINUTES, MAX_REVISION_INTERVAL_MINUTES);
         }
         c.allow_registrations = static_cast<ConfigFlag>(number("allow_registrations", 0, 1));
         c.system_lock_mode = static_cast<ConfigFlag>(number("system_lock_mode", 0, 1));
@@ -263,6 +264,7 @@ namespace
             const auto &progress = state.users[*user].progress;
             int total = 0;
             int memorized = 0;
+            int completed = 0;
             Syllabus::postorder(state.syllabus.surah(static_cast<uint16_t>(surah)),
                                 [&](const SyllabusNode *node) {
                                     if (node->kind != SyllabusNode::AYAH)
@@ -270,6 +272,8 @@ namespace
                                     ++total;
                                     if (progress[node->ayah_id].status == STATUS_MEMORIZED)
                                         ++memorized;
+                                    if (revision_cycle_complete(progress[node->ayah_id]))
+                                        ++completed;
                                 });
 
             const int percent = total == 0 ? 0 : memorized * 100 / total;
@@ -277,7 +281,10 @@ namespace
                       "{\"surah\":" + std::to_string(surah) +
                           ",\"memorized\":" + std::to_string(memorized) +
                           ",\"total\":" + std::to_string(total) +
-                          ",\"percent\":" + std::to_string(percent) + "}"); });
+                          ",\"percent\":" + std::to_string(percent) +
+                          ",\"cycle_completed\":" + std::to_string(completed) +
+                          ",\"cycle_required\":" + std::to_string(REVISION_STEP_COUNT) +
+                          ",\"reset_allowed\":" + (total > 0 && completed == total ? "true" : "false") + "}"); });
     }
 
     const char *event_name(EventType type)
@@ -390,7 +397,7 @@ namespace
         server.Post("/login", [&](const Request &req, Response &res)
                     {
             std::string username, password;
-            if (!credentials(req, username, password))
+            if (!credentials(req, username, password) || !auth::valid_password(password))
             {
                 return error(res, StatusCode::BadRequest_400, "Enter a valid username and password.");
             }
@@ -546,14 +553,28 @@ namespace
 
             const auto &user = state.users[*id];
             unsigned counts[AYAH_STATUS_COUNT]{};
+            unsigned due_now = 0;
+            uint32_t next_due = 0;
+            const auto now = now_seconds();
             for (const auto &ayah : user.progress)
+            {
                 ++counts[ayah.status];
-
+                if (ayah.status != STATUS_MEMORIZED) continue;
+                if (ayah.due_minutes <= now / 60) ++due_now;
+                if (next_due == 0 || ayah.due_minutes < next_due) next_due = ayah.due_minutes;
+            }
+            const auto allowance = quiz_allowance(user.header, state.runtime[*id], state.config, now);
             send_json(res, StatusCode::OK_200,
                       "{\"memorized\":" + std::to_string(counts[STATUS_MEMORIZED]) +
                           ",\"forgotten\":" + std::to_string(counts[STATUS_FORGOTTEN]) +
                           ",\"not_memorized\":" + std::to_string(counts[STATUS_NOT_MEMORIZED]) +
                           ",\"points\":" + std::to_string(user.header.points) +
+                          ",\"due_now\":" + std::to_string(due_now) +
+                          ",\"next_due_minutes\":" + std::to_string(next_due) +
+                          ",\"submissions_left\":" + std::to_string(allowance.remaining) +
+                          ",\"submission_limit\":" + std::to_string(state.config.max_submissions_per_window) +
+                          ",\"window_reset_at\":" + std::to_string(allowance.resets_at) +
+                          ",\"maintenance_mode\":" + std::to_string(static_cast<unsigned>(state.config.system_lock_mode)) +
                           ",\"recent_events\":" + recent_events_json(state.runtime[*id].recent) + "}"); });
     }
 
@@ -571,11 +592,15 @@ namespace
             auto &user = state.users[*id];
             auto &runtime = state.runtime[*id];
             discard_stale(user, runtime.revisions);
+            if (state.config.system_lock_mode == ConfigFlag::Enabled)
+                return error(res, StatusCode::Locked_423, "Revision is paused during maintenance.");
+            const auto allowance = quiz_allowance(user.header, runtime, state.config, now_seconds());
+            if (allowance.remaining == 0)
+                return error(res, StatusCode::TooManyRequests_429, "No quiz answers left. Check the reset time on your dashboard.");
 
             if (runtime.revisions.empty() || runtime.revisions.top().due_minutes > now_minutes())
             {
-                runtime.quiz_ayah = -1;
-                runtime.quiz_blank = -1;
+                runtime.clear_quiz();
                 return send_json(res, StatusCode::OK_200,
                                  "{\"revision\":null,\"message\":\"No revisions due right now.\"}");
             }
@@ -588,15 +613,27 @@ namespace
             if (choices == 0)
                 return error(res, StatusCode::InternalServerError_500, "Ayah has no words.");
 
-            // The hidden word is chosen here and never sent to the browser.
-            const std::size_t blank = random_index(choices);
-            runtime.quiz_ayah = ayah_id;
-            runtime.quiz_blank = static_cast<int>(blank);
+            // Reuse a valid question for the authenticated student across tabs.
+            const auto due = runtime.revisions.top().due_minutes;
+            if (runtime.quiz_ayah != static_cast<int>(ayah_id) ||
+                runtime.quiz_due_minutes != due || runtime.quiz_id.empty() ||
+                runtime.quiz_blank < 0 || static_cast<std::size_t>(runtime.quiz_blank) >= choices)
+            {
+                const std::string challenge = auth::make_token();
+                if (challenge.empty())
+                    return error(res, StatusCode::InternalServerError_500, "Could not create a revision challenge.");
+                runtime.quiz_ayah = ayah_id;
+                runtime.quiz_blank = static_cast<int>(random_index(choices));
+                runtime.quiz_due_minutes = due;
+                runtime.quiz_id = challenge;
+            }
+            const auto blank = static_cast<std::size_t>(runtime.quiz_blank);
 
             send_json(res, StatusCode::OK_200,
                       "{\"revision\":{\"id\":" + std::to_string(ayah_id) +
                           ",\"surah\":" + std::to_string(ayah.surah_num) +
                           ",\"ayah_number\":" + std::to_string(ayah.ayah_num) +
+                          ",\"quiz_id\":" + json::quote(runtime.quiz_id) +
                           ",\"masked_text\":" + json::quote(masked_text(display, blank)) + "}}"); });
 
         server.Post("/revisions/:id/answer", [&](const Request &req, Response &res)
@@ -609,6 +646,9 @@ namespace
             mutation.token = bearer_token(req);
             mutation.ayah_id = static_cast<uint16_t>(id);
             mutation.answer = req.get_param_value("answer"); // form-encoded body
+            mutation.quiz_id = req.get_param_value("quiz_id");
+            if (mutation.quiz_id.size() != 2 * auth::SESSION_TOKEN_BYTES)
+                return error(res, StatusCode::Conflict_409, "Get a new revision before answering.");
             if (mutation.answer.empty() || mutation.answer.size() > 128)
                 return error(res, StatusCode::BadRequest_400, "Type the missing word first.");
             dispatch(state, mutation, res); });
@@ -633,13 +673,17 @@ namespace
                 return error(res, StatusCode::Forbidden_403, "Only admins can view settings.");
             }
 
-            uint64_t memorized = 0;
+            uint64_t memorized = 0, due_now = 0;
+            const auto now = now_minutes();
             for (const auto &user : state.users)
             {
                 for (const auto &progress : user.progress)
                 {
                     if (progress.status == STATUS_MEMORIZED)
+                    {
                         ++memorized;
+                        if (progress.due_minutes <= now) ++due_now;
+                    }
                 }
             }
 
@@ -650,21 +694,20 @@ namespace
                 {"points_per_new_ayah", c.points_per_new_ayah},
                 {"points_per_revision", c.points_per_revision},
                 {"weak_ayah_priority_boost", c.weak_ayah_priority_boost},
-                {"interval_1", c.revision_intervals_days[0]},
-                {"interval_2", c.revision_intervals_days[1]},
-                {"interval_3", c.revision_intervals_days[2]},
-                {"interval_4", c.revision_intervals_days[3]},
-                {"interval_5", c.revision_intervals_days[4]},
+                {"interval_1_minutes", c.revision_intervals_minutes[0]},
+                {"interval_2_minutes", c.revision_intervals_minutes[1]},
+                {"interval_3_minutes", c.revision_intervals_minutes[2]},
+                {"interval_4_minutes", c.revision_intervals_minutes[3]},
+                {"interval_5_minutes", c.revision_intervals_minutes[4]},
                 {"allow_registrations", static_cast<uint64_t>(c.allow_registrations)},
                 {"system_lock_mode", static_cast<uint64_t>(c.system_lock_mode)},
             });
 
-            // Snapshot count is added with the Huffman snapshot work.
             const std::string stats = json_object({
                 {"students", state.users.size()},
                 {"memorized", memorized},
                 {"revision_queue", memorized},
-                {"snapshots", 0},
+                {"due_now", due_now},
             });
 
             send_json(res, StatusCode::OK_200, "{\"config\":" + config + ",\"stats\":" + stats + "}"); });
@@ -723,6 +766,8 @@ namespace
                 return error(res, StatusCode::BadRequest_400, "from must be a whole number of seconds.");
             if (req.has_param("to") && !parse_u64(req.get_param_value("to"), to))
                 return error(res, StatusCode::BadRequest_400, "to must be a whole number of seconds.");
+            if (from > to)
+                return error(res, StatusCode::BadRequest_400, "History start must not be after the end.");
 
             std::string body = "{\"history\":[";
             bool first = true;
@@ -737,7 +782,11 @@ namespace
                         ",\"ayah_id\":" + std::to_string(record.ayah_id) +
                         ",\"event_type\":" + std::to_string(static_cast<unsigned>(record.event_type)) +
                         ",\"result\":" + std::to_string(static_cast<unsigned>(record.result)) +
-                        ",\"interval_days\":" + std::to_string(record.interval_days) + "}";
+                        ",\"interval_days\":" + std::to_string(record.interval_days) +
+                        ",\"interval_minutes\":" + std::to_string(record.interval_minutes != 0
+                            ? uint64_t(record.interval_minutes)
+                            : (record.event_type == EVENT_MEMORIZE || record.event_type == EVENT_QUIZ_PASS)
+                                ? std::max<uint64_t>(60, uint64_t(record.interval_days) * MINUTES_PER_DAY) : 0) + "}";
             }
             send_json(res, StatusCode::OK_200, body + "]}"); });
     }
@@ -802,6 +851,8 @@ namespace
         state.runtime.resize(state.users.size());
         for (std::size_t id = 0; id < state.users.size(); ++id)
         {
+            if (has_saved_quiz_usage(state.users[id].header))
+                state.runtime[id].window_submissions_used = saved_quiz_usage(state.users[id].header);
             for (std::size_t ayah = 0; ayah < JUZ_AMMA_COUNT; ++ayah)
             {
                 const AyahProgress &progress = state.users[id].progress[ayah];
@@ -826,7 +877,13 @@ namespace
 
             if (record.student_id < state.runtime.size())
             {
-                auto &recent = state.runtime[record.student_id].recent;
+                auto &runtime = state.runtime[record.student_id];
+                const auto &header = state.users[record.student_id].header;
+                if (!has_saved_quiz_usage(header) &&
+                    (record.event_type == EVENT_QUIZ_PASS || record.event_type == EVENT_QUIZ_FAIL) &&
+                    record.timestamp >= header.window_start)
+                    ++runtime.window_submissions_used;
+                auto &recent = runtime.recent;
                 recent.push_front(record);
                 if (recent.size() > RECENT_EVENT_LIMIT)
                     recent.pop_back();

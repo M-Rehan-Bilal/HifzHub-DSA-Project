@@ -177,64 +177,60 @@ bool BinaryStorage::load_config(SystemConfig &config)
 {
     const auto path = dir_ / "config.bin";
 
-    // Create the configuration file on first run
     if (!fs::exists(path))
-    {
-        const auto temp = dir_ / "config.tmp";
-
-        std::ofstream out(temp, std::ios::binary);
-
-        const FileHeader header =
-            make_data_header(SINGLE_RECORD);
-
-        if (!write_record(out, header) ||
-            !write_record(out, config))
-        {
-            return false;
-        }
-
-        out.close();
-
-        if (!out)
-            return false;
-
-        fs::rename(temp, path);
-    }
+        return save_config(config);
 
     std::ifstream in(path, std::ios::binary);
-
     FileHeader header{};
+    if (!read_header(in, header) || header.record_count != SINGLE_RECORD ||
+        (header.version != FileVersion::Initial && header.version != FileVersion::ConfigMinutes) ||
+        !read_record(in, config) ||
+        config.max_submissions_per_window < 1 || config.max_submissions_per_window > 10000 ||
+        config.window_duration_seconds < 1 || config.window_duration_seconds > 86400 ||
+        config.points_per_new_ayah > 10000 || config.points_per_revision > 10000 ||
+        config.weak_ayah_priority_boost > 1440 ||
+        config.allow_registrations > ConfigFlag::Enabled ||
+        config.system_lock_mode > ConfigFlag::Enabled)
+        return false;
+    in.close();
 
-    return read_header(in, header) &&
-           header.version == FileVersion::Initial &&
-           header.record_count == SINGLE_RECORD &&
-           read_record(in, config) &&
-           config.max_submissions_per_window <= UINT16_MAX &&
-           config.allow_registrations <= ConfigFlag::Enabled &&
-           config.system_lock_mode <= ConfigFlag::Enabled;
+    // Version 1 stored whole days. A legacy zero meant a 60-minute delay.
+    // Convert once and persist version 3 before accepting any requests.
+    const bool legacy = header.version == FileVersion::Initial;
+    for (auto &interval : config.revision_intervals_minutes)
+    {
+        if (legacy)
+        {
+            const uint64_t minutes = interval == 0 ? 60 : uint64_t(interval) * MINUTES_PER_DAY;
+            if (minutes > MAX_REVISION_INTERVAL_MINUTES)
+                return false;
+            interval = static_cast<uint32_t>(minutes);
+        }
+        if (interval < MIN_REVISION_DELAY_MINUTES || interval > MAX_REVISION_INTERVAL_MINUTES)
+            return false;
+    }
+    return !legacy || save_config(config);
 }
 
-// Save system configuration (atomic: temp file, then rename)
-
+// Save system configuration (atomic: temp file, then rename).
 bool BinaryStorage::save_config(const SystemConfig &config)
 {
+    for (const auto interval : config.revision_intervals_minutes)
+        if (interval < MIN_REVISION_DELAY_MINUTES || interval > MAX_REVISION_INTERVAL_MINUTES)
+            return false;
+
     const auto temp = dir_ / "config.tmp";
-
-    std::ofstream out(temp, std::ios::binary);
-
-    if (!write_record(out, make_data_header(SINGLE_RECORD)) ||
-        !write_record(out, config))
-    {
+    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+    FileHeader header = make_data_header(SINGLE_RECORD);
+    header.version = FileVersion::ConfigMinutes;
+    if (!write_record(out, header) || !write_record(out, config))
         return false;
-    }
-
     out.close();
-
     if (!out)
         return false;
-
-    fs::rename(temp, dir_ / "config.bin");
-    return true;
+    std::error_code ec;
+    fs::rename(temp, dir_ / "config.bin", ec);
+    return !ec;
 }
 
 bool BinaryStorage::load_history(std::vector<HistoryRecord> &records)

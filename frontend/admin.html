@@ -67,12 +67,12 @@
                 <p class="tagline">Only admin accounts can change the rules.</p>
                 <div class="field">
                     <label for="admin-username">Username</label>
-                    <input autocomplete="username" id="admin-username" maxlength="23"
+                    <input autocomplete="username" id="admin-username" enterkeyhint="next" maxlength="23"
                         placeholder="Administrator username" />
                 </div>
                 <div class="field">
                     <label for="admin-password">Password</label>
-                    <input autocomplete="current-password" id="admin-password" maxlength="128"
+                    <input autocomplete="current-password" id="admin-password" enterkeyhint="go" maxlength="128"
                         placeholder="Your password" type="password" />
                 </div>
                 <button class="btn btn-primary btn-block" id="admin-submit" type="submit">Sign in</button>
@@ -199,14 +199,14 @@
                         <div class="stat stat-rich">
                             <span aria-hidden="true" class="stat-icon">
                                 <svg class="ico" viewbox="0 0 24 24">
-                                    <rect height="5" rx="1" width="18" x="3" y="4"></rect>
-                                    <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"></path>
+                                    <circle cx="12" cy="12" r="9"></circle>
+                                    <path d="m8 12 3 3 5-6"></path>
                                 </svg>
                             </span>
                             <div>
-                                <span class="stat-label">Backups</span>
-                                <strong class="stat-value" id="stat-snapshots">–</strong>
-                                <span class="stat-sub">Count not implemented</span>
+                                <span class="stat-label">Revisions due now</span>
+                                <strong class="stat-value" id="stat-due-now">–</strong>
+                                <span class="stat-sub">Ready for students to answer</span>
                             </div>
                         </div>
                     </section>
@@ -219,7 +219,8 @@
                                 </div><button class="text-link" data-open="revision" type="button">Edit rules →</button>
                             </div>
                             <ol class="timeline" id="overview-ladder"></ol>
-                            <p class="muted small">Mistakes bring the next revision forward. Minimum delay: 1 hour.</p>
+                            <p class="muted small">Mistakes bring the next revision forward. Minimum delay: 1 minute.
+                            </p>
                         </article>
                         <article class="card overview-card">
                             <div class="overview-head">
@@ -252,7 +253,7 @@
                             </div>
                             <div class="overview-row"><span>Boost per mistake</span><strong
                                     id="summary-boost">—</strong></div>
-                            <div class="overview-row"><span>Minimum delay</span><strong>60 minutes</strong></div>
+                            <div class="overview-row"><span>Minimum delay</span><strong>1 minute</strong></div>
                         </article>
                     </div>
                 </section>
@@ -278,8 +279,8 @@
                                             <label for="max_submissions_per_window">Answers per window</label>
                                             <span class="edited-tag" data-edited="" hidden="">Edited</span>
                                         </div>
-                                        <p class="field-desc">Quiz answers a student can submit before the count resets.
-                                        </p>
+                                        <p class="field-desc">Maximum answers per window. A changed limit applies at the
+                                            next submission, accounting for answers already used.</p>
                                         <div class="stepper">
                                             <button aria-label="Decrease answers per window" class="step-btn"
                                                 data-dir="-1" data-target="max_submissions_per_window"
@@ -305,8 +306,8 @@
                                             <label for="window_duration_seconds">Window length</label>
                                             <span class="edited-tag" data-edited="" hidden="">Edited</span>
                                         </div>
-                                        <p class="field-desc">Stored in seconds. When the window ends, the answer count
-                                            resets.</p>
+                                        <p class="field-desc">Stored in seconds. The current duration is checked at the
+                                            next submission; an expired window starts again.</p>
                                         <div class="stepper">
                                             <button aria-label="Decrease window length by one minute" class="step-btn"
                                                 data-dir="-1" data-target="window_duration_seconds"
@@ -346,10 +347,12 @@
                                 <div class="s-fields">
                                     <div class="field-row" data-row="points_per_new_ayah">
                                         <div class="field-head">
-                                            <label for="points_per_new_ayah">New memorized ayah</label>
+                                            <label for="points_per_new_ayah">Memorization reward</label>
                                             <span class="edited-tag" data-edited="" hidden="">Edited</span>
                                         </div>
-                                        <p class="field-desc">Awarded the first time a student memorizes an ayah.</p>
+                                        <p class="field-desc">Awarded when a new or forgotten ayah is memorized,
+                                            including after a completed-cycle reset. Undo deducts the points awarded by
+                                            that action.</p>
                                         <div class="stepper">
                                             <button aria-label="Decrease points for a new ayah" class="step-btn"
                                                 data-dir="-1" data-target="points_per_new_ayah" type="button">−</button>
@@ -401,114 +404,160 @@
                                     </span>
                                     <div>
                                         <h2 id="sec-ladder">Revision ladder</h2>
-                                        <p>How many days until each revision comes back. A correct answer moves a
-                                            student up one step. The last step applies to every later revision.</p>
+                                        <p>Choose minutes, hours or days for each step. A correct answer moves a student
+                                            up one step. The last step applies to every later revision. Changing the
+                                            unit keeps the entered number; check the preview before saving.</p>
                                     </div>
                                 </header>
                                 <div class="ladder">
-                                    <div class="field-row" data-row="interval_1">
+                                    <div class="field-row" data-row="interval_1_minutes">
                                         <div class="field-head">
-                                            <label for="interval_1">Step 1</label>
+                                            <label for="interval_1_minutes">Step 1</label>
                                             <span class="edited-tag" data-edited="" hidden="">Edited</span>
                                         </div>
-                                        <p class="field-desc">After memorizing, in days</p>
-                                        <div class="stepper">
-                                            <button aria-label="Decrease step 1" class="step-btn" data-dir="-1"
-                                                data-target="interval_1" type="button">−</button>
-                                            <input aria-describedby="note-interval_1 err-interval_1" id="interval_1"
-                                                inputmode="numeric" max="3650" min="1" required="" step="1"
-                                                type="number" />
-                                            <button aria-label="Increase step 1" class="step-btn" data-dir="1"
-                                                data-target="interval_1" type="button">+</button>
+                                        <p class="field-desc">After memorizing</p>
+                                        <div class="interval-control">
+                                            <div class="stepper">
+                                                <button aria-label="Decrease step 1" class="step-btn" data-dir="-1"
+                                                    data-target="interval_1_minutes" type="button">−</button>
+                                                <input aria-describedby="note-interval_1_minutes err-interval_1_minutes"
+                                                    id="interval_1_minutes" inputmode="numeric" max="3650" min="1"
+                                                    required="" step="1" type="number" />
+                                                <button aria-label="Increase step 1" class="step-btn" data-dir="1"
+                                                    data-target="interval_1_minutes" type="button">+</button>
+                                            </div>
+                                            <select class="interval-unit" id="unit-interval_1_minutes"
+                                                aria-label="Time unit for step 1">
+                                                <option value="1">Minutes</option>
+                                                <option value="60">Hours</option>
+                                                <option value="1440" selected>Days</option>
+                                            </select>
                                         </div>
                                         <div class="field-foot">
-                                            <p class="field-note" data-note="interval_1" id="note-interval_1"></p>
-                                            <p aria-live="polite" class="field-error" data-error="interval_1"
-                                                id="err-interval_1"></p>
+                                            <p class="field-note" data-note="interval_1_minutes"
+                                                id="note-interval_1_minutes"></p>
+                                            <p aria-live="polite" class="field-error" data-error="interval_1_minutes"
+                                                id="err-interval_1_minutes"></p>
                                         </div>
                                     </div>
-                                    <div class="field-row" data-row="interval_2">
+                                    <div class="field-row" data-row="interval_2_minutes">
                                         <div class="field-head">
-                                            <label for="interval_2">Step 2</label>
+                                            <label for="interval_2_minutes">Step 2</label>
                                             <span class="edited-tag" data-edited="" hidden="">Edited</span>
                                         </div>
-                                        <p class="field-desc">After 1st correct answer, in days</p>
-                                        <div class="stepper">
-                                            <button aria-label="Decrease step 2" class="step-btn" data-dir="-1"
-                                                data-target="interval_2" type="button">−</button>
-                                            <input aria-describedby="note-interval_2 err-interval_2" id="interval_2"
-                                                inputmode="numeric" max="3650" min="1" required="" step="1"
-                                                type="number" />
-                                            <button aria-label="Increase step 2" class="step-btn" data-dir="1"
-                                                data-target="interval_2" type="button">+</button>
+                                        <p class="field-desc">After 1st correct answer</p>
+                                        <div class="interval-control">
+                                            <div class="stepper">
+                                                <button aria-label="Decrease step 2" class="step-btn" data-dir="-1"
+                                                    data-target="interval_2_minutes" type="button">−</button>
+                                                <input aria-describedby="note-interval_2_minutes err-interval_2_minutes"
+                                                    id="interval_2_minutes" inputmode="numeric" max="3650" min="1"
+                                                    required="" step="1" type="number" />
+                                                <button aria-label="Increase step 2" class="step-btn" data-dir="1"
+                                                    data-target="interval_2_minutes" type="button">+</button>
+                                            </div>
+                                            <select class="interval-unit" id="unit-interval_2_minutes"
+                                                aria-label="Time unit for step 2">
+                                                <option value="1">Minutes</option>
+                                                <option value="60">Hours</option>
+                                                <option value="1440" selected>Days</option>
+                                            </select>
                                         </div>
                                         <div class="field-foot">
-                                            <p class="field-note" data-note="interval_2" id="note-interval_2"></p>
-                                            <p aria-live="polite" class="field-error" data-error="interval_2"
-                                                id="err-interval_2"></p>
+                                            <p class="field-note" data-note="interval_2_minutes"
+                                                id="note-interval_2_minutes"></p>
+                                            <p aria-live="polite" class="field-error" data-error="interval_2_minutes"
+                                                id="err-interval_2_minutes"></p>
                                         </div>
                                     </div>
-                                    <div class="field-row" data-row="interval_3">
+                                    <div class="field-row" data-row="interval_3_minutes">
                                         <div class="field-head">
-                                            <label for="interval_3">Step 3</label>
+                                            <label for="interval_3_minutes">Step 3</label>
                                             <span class="edited-tag" data-edited="" hidden="">Edited</span>
                                         </div>
-                                        <p class="field-desc">After 2nd correct answer, in days</p>
-                                        <div class="stepper">
-                                            <button aria-label="Decrease step 3" class="step-btn" data-dir="-1"
-                                                data-target="interval_3" type="button">−</button>
-                                            <input aria-describedby="note-interval_3 err-interval_3" id="interval_3"
-                                                inputmode="numeric" max="3650" min="1" required="" step="1"
-                                                type="number" />
-                                            <button aria-label="Increase step 3" class="step-btn" data-dir="1"
-                                                data-target="interval_3" type="button">+</button>
+                                        <p class="field-desc">After 2nd correct answer</p>
+                                        <div class="interval-control">
+                                            <div class="stepper">
+                                                <button aria-label="Decrease step 3" class="step-btn" data-dir="-1"
+                                                    data-target="interval_3_minutes" type="button">−</button>
+                                                <input aria-describedby="note-interval_3_minutes err-interval_3_minutes"
+                                                    id="interval_3_minutes" inputmode="numeric" max="3650" min="1"
+                                                    required="" step="1" type="number" />
+                                                <button aria-label="Increase step 3" class="step-btn" data-dir="1"
+                                                    data-target="interval_3_minutes" type="button">+</button>
+                                            </div>
+                                            <select class="interval-unit" id="unit-interval_3_minutes"
+                                                aria-label="Time unit for step 3">
+                                                <option value="1">Minutes</option>
+                                                <option value="60">Hours</option>
+                                                <option value="1440" selected>Days</option>
+                                            </select>
                                         </div>
                                         <div class="field-foot">
-                                            <p class="field-note" data-note="interval_3" id="note-interval_3"></p>
-                                            <p aria-live="polite" class="field-error" data-error="interval_3"
-                                                id="err-interval_3"></p>
+                                            <p class="field-note" data-note="interval_3_minutes"
+                                                id="note-interval_3_minutes"></p>
+                                            <p aria-live="polite" class="field-error" data-error="interval_3_minutes"
+                                                id="err-interval_3_minutes"></p>
                                         </div>
                                     </div>
-                                    <div class="field-row" data-row="interval_4">
+                                    <div class="field-row" data-row="interval_4_minutes">
                                         <div class="field-head">
-                                            <label for="interval_4">Step 4</label>
+                                            <label for="interval_4_minutes">Step 4</label>
                                             <span class="edited-tag" data-edited="" hidden="">Edited</span>
                                         </div>
-                                        <p class="field-desc">After 3rd correct answer, in days</p>
-                                        <div class="stepper">
-                                            <button aria-label="Decrease step 4" class="step-btn" data-dir="-1"
-                                                data-target="interval_4" type="button">−</button>
-                                            <input aria-describedby="note-interval_4 err-interval_4" id="interval_4"
-                                                inputmode="numeric" max="3650" min="1" required="" step="1"
-                                                type="number" />
-                                            <button aria-label="Increase step 4" class="step-btn" data-dir="1"
-                                                data-target="interval_4" type="button">+</button>
+                                        <p class="field-desc">After 3rd correct answer</p>
+                                        <div class="interval-control">
+                                            <div class="stepper">
+                                                <button aria-label="Decrease step 4" class="step-btn" data-dir="-1"
+                                                    data-target="interval_4_minutes" type="button">−</button>
+                                                <input aria-describedby="note-interval_4_minutes err-interval_4_minutes"
+                                                    id="interval_4_minutes" inputmode="numeric" max="3650" min="1"
+                                                    required="" step="1" type="number" />
+                                                <button aria-label="Increase step 4" class="step-btn" data-dir="1"
+                                                    data-target="interval_4_minutes" type="button">+</button>
+                                            </div>
+                                            <select class="interval-unit" id="unit-interval_4_minutes"
+                                                aria-label="Time unit for step 4">
+                                                <option value="1">Minutes</option>
+                                                <option value="60">Hours</option>
+                                                <option value="1440" selected>Days</option>
+                                            </select>
                                         </div>
                                         <div class="field-foot">
-                                            <p class="field-note" data-note="interval_4" id="note-interval_4"></p>
-                                            <p aria-live="polite" class="field-error" data-error="interval_4"
-                                                id="err-interval_4"></p>
+                                            <p class="field-note" data-note="interval_4_minutes"
+                                                id="note-interval_4_minutes"></p>
+                                            <p aria-live="polite" class="field-error" data-error="interval_4_minutes"
+                                                id="err-interval_4_minutes"></p>
                                         </div>
                                     </div>
-                                    <div class="field-row" data-row="interval_5">
+                                    <div class="field-row" data-row="interval_5_minutes">
                                         <div class="field-head">
-                                            <label for="interval_5">Step 5</label>
+                                            <label for="interval_5_minutes">Step 5</label>
                                             <span class="edited-tag" data-edited="" hidden="">Edited</span>
                                         </div>
-                                        <p class="field-desc">After 4th correct answer and later, in days</p>
-                                        <div class="stepper">
-                                            <button aria-label="Decrease step 5" class="step-btn" data-dir="-1"
-                                                data-target="interval_5" type="button">−</button>
-                                            <input aria-describedby="note-interval_5 err-interval_5" id="interval_5"
-                                                inputmode="numeric" max="3650" min="1" required="" step="1"
-                                                type="number" />
-                                            <button aria-label="Increase step 5" class="step-btn" data-dir="1"
-                                                data-target="interval_5" type="button">+</button>
+                                        <p class="field-desc">After 4th correct answer and later</p>
+                                        <div class="interval-control">
+                                            <div class="stepper">
+                                                <button aria-label="Decrease step 5" class="step-btn" data-dir="-1"
+                                                    data-target="interval_5_minutes" type="button">−</button>
+                                                <input aria-describedby="note-interval_5_minutes err-interval_5_minutes"
+                                                    id="interval_5_minutes" inputmode="numeric" max="3650" min="1"
+                                                    required="" step="1" type="number" />
+                                                <button aria-label="Increase step 5" class="step-btn" data-dir="1"
+                                                    data-target="interval_5_minutes" type="button">+</button>
+                                            </div>
+                                            <select class="interval-unit" id="unit-interval_5_minutes"
+                                                aria-label="Time unit for step 5">
+                                                <option value="1">Minutes</option>
+                                                <option value="60">Hours</option>
+                                                <option value="1440" selected>Days</option>
+                                            </select>
                                         </div>
                                         <div class="field-foot">
-                                            <p class="field-note" data-note="interval_5" id="note-interval_5"></p>
-                                            <p aria-live="polite" class="field-error" data-error="interval_5"
-                                                id="err-interval_5"></p>
+                                            <p class="field-note" data-note="interval_5_minutes"
+                                                id="note-interval_5_minutes"></p>
+                                            <p aria-live="polite" class="field-error" data-error="interval_5_minutes"
+                                                id="err-interval_5_minutes"></p>
                                         </div>
                                     </div>
                                 </div>
@@ -517,7 +566,8 @@
                             <div class="revision-side">
                                 <div class="card ladder-preview">
                                     <h2 class="ladder-preview-title">Schedule preview</h2>
-                                    <p class="muted small">Draft intervals before priority boosts.</p>
+                                    <p class="muted small">Draft intervals before priority boosts. Due times are rounded
+                                        up to a whole minute.</p>
                                     <ol class="timeline" id="ladder-preview"></ol>
                                 </div>
                                 <article aria-labelledby="sec-schedule" class="card s-card">
@@ -542,7 +592,7 @@
                                                 <span class="edited-tag" data-edited="" hidden="">Edited</span>
                                             </div>
                                             <p class="field-desc">Brings the next revision sooner, in minutes, for each
-                                                past mistake. A revision is never scheduled sooner than 60 minutes.</p>
+                                                past mistake. The adjusted delay is at least 1 minute.</p>
                                             <div class="stepper">
                                                 <button aria-label="Decrease priority boost" class="step-btn"
                                                     data-dir="-1" data-target="weak_ayah_priority_boost"

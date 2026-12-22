@@ -3,6 +3,11 @@
 #include <cstddef>
 #include <cstdint>
 
+// Revision intervals are whole minutes.
+constexpr uint32_t MINUTES_PER_DAY = 1440;
+constexpr uint32_t MIN_REVISION_DELAY_MINUTES = 1;
+constexpr uint32_t MAX_REVISION_INTERVAL_MINUTES = 3650 * MINUTES_PER_DAY;
+constexpr std::size_t REVISION_STEP_COUNT = 5;
 constexpr std::size_t JUZ_AMMA_COUNT = 564;
 constexpr uint8_t JUZ_AMMA_FIRST_SURAH = 78;
 constexpr uint8_t JUZ_AMMA_LAST_SURAH = 114;
@@ -58,7 +63,8 @@ enum class ConfigFlag : uint8_t
 enum class FileVersion : uint32_t
 {
     Initial = 1,
-    AyahWithDisplayText = 2
+    AyahWithDisplayText = 2,
+    ConfigMinutes = 3
 };
 
 #pragma pack(push, 1)
@@ -113,8 +119,8 @@ struct HistoryRecord
     uint16_t ayah_id;
     EventType event_type;
     HistoryResult result;
-    uint32_t interval_days;
-    uint32_t reserved;
+    uint32_t interval_days;    // Legacy history field.
+    uint32_t interval_minutes; // Previously reserved, zero in legacy records.
 };
 
 struct HistoryIndexRecord
@@ -140,7 +146,7 @@ struct SystemConfig
     uint32_t points_per_new_ayah = 10;
     uint32_t points_per_revision = 5;
     uint32_t weak_ayah_priority_boost = 50;
-    uint32_t revision_intervals_days[5] = {1, 3, 7, 14, 30};
+    uint32_t revision_intervals_minutes[REVISION_STEP_COUNT] = {1440, 4320, 10080, 20160, 43200};
     ConfigFlag allow_registrations = ConfigFlag::Enabled;
     ConfigFlag system_lock_mode = ConfigFlag::Disabled;
     uint8_t reserved[6]{};
