@@ -92,14 +92,23 @@ namespace
                auth::valid_username(username, MAX_USERNAME_LEN) && !password.empty();
     }
 
-    void dispatch(ServerState &state, MutationRequest &request, Response &response)
+    void dispatch(ServerState &state,
+                  MutationRequest &request,
+                  Response &response)
     {
         if (!state.queue.push(request))
-            return error(response, StatusCode::ServiceUnavailable_503, "Server is shutting down.");
+        {
+            return error(
+                response,
+                StatusCode::ServiceUnavailable_503,
+                "Server busy or shutting down. Please try again.");
+        }
 
         std::unique_lock<std::mutex> lock(request.mutex);
+
         request.completed.wait(lock, [&request]
                                { return request.done; });
+
         send_json(response, request.status, request.response);
     }
 
