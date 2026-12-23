@@ -409,6 +409,9 @@ function signIn(session) {
   $("admin-avatar").textContent = Array.from(session.username)[0]?.toUpperCase() || "A";
   $("admin-session-controls").hidden = false;
   $("login-view").hidden = true;
+  $("admin-header").hidden = false;
+  $("admin-main").hidden = false;
+  $("admin-skip").hidden = false;
   $("admin-view").hidden = false;
 
   navigate("overview");
@@ -434,6 +437,9 @@ function signOut(message = "", kind = "") {
   $("admin-whoami").removeAttribute("title");
   $("admin-avatar").textContent = "A";
   $("admin-view").hidden = true;
+  $("admin-header").hidden = true;
+  $("admin-main").hidden = true;
+  $("admin-skip").hidden = true;
   $("login-view").hidden = false;
   $("admin-login").reset();
   for (const id of ["stat-students", "stat-memorized", "stat-queue", "stat-due-now", "stat-snapshots", "summary-registrations", "summary-lock", "summary-answers", "summary-window", "summary-points", "summary-boost"]) $(id).textContent = "—";

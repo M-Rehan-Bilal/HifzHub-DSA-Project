@@ -23,7 +23,8 @@ public:
                 sorted.push_back(Entry{lower(names[n]), static_cast<int>(n)});
         }
         std::sort(sorted.begin(), sorted.end(),
-                  [](const Entry &a, const Entry &b) { return a.key < b.key; });
+                  [](const Entry &a, const Entry &b)
+                  { return a.key < b.key; });
 
         nodes_.clear();
         root_ = build_balanced(sorted, 0, sorted.size());
@@ -91,11 +92,11 @@ private:
         const bool matches = starts_with(node.key, prefix);
 
         if (node.key >= prefix)
-            collect(node.left, prefix, out);   // matches may be on the left
+            collect(node.left, prefix, out); // matches may be on the left
         if (matches)
             out.push_back(node.surah);
         if (matches || node.key < prefix)
-            collect(node.right, prefix, out);  // matches may be on the right
+            collect(node.right, prefix, out); // matches may be on the right
     }
 
     std::vector<Node> nodes_;

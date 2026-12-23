@@ -17,9 +17,9 @@ struct SyllabusNode
     };
 
     Kind kind = ROOT;
-    uint16_t number = 0;   // Surah number (SURAH) or ayah number in its Surah (AYAH)
-    uint16_t ayah_id = 0;  // Global ayah id (AYAH only)
-    std::string name;      // Surah name (SURAH only)
+    uint16_t number = 0;  // Surah number (SURAH) or ayah number in its Surah (AYAH)
+    uint16_t ayah_id = 0; // Global ayah id (AYAH only)
+    std::string name;     // Surah name (SURAH only)
 
     SyllabusNode *first_child = nullptr;
     SyllabusNode *next_sibling = nullptr;
@@ -28,9 +28,15 @@ struct SyllabusNode
 
 class Syllabus
 {
+private:
+    std::vector<SyllabusNode> nodes_;
+    SyllabusNode *root_ = nullptr;
+    std::vector<SyllabusNode *> surahs_; // indexed by Surah number
+    std::vector<SyllabusNode *> ayahs_;  // indexed by global ayah id
+
 public:
     void build(const std::vector<AyahRecord> &ayahs,
-            const std::array<const char *, 115> &surah_names);
+               const std::array<const char *, 115> &surah_names);
 
     const SyllabusNode *root() const { return root_; }
 
@@ -57,10 +63,4 @@ public:
             postorder(child, visit);
         visit(node);
     }
-
-private:
-    std::vector<SyllabusNode> nodes_;
-    SyllabusNode *root_ = nullptr;
-    std::vector<SyllabusNode *> surahs_;  // indexed by Surah number
-    std::vector<SyllabusNode *> ayahs_;   // indexed by global ayah id
 };

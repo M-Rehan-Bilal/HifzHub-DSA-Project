@@ -509,6 +509,8 @@ $$(".tabs .tab").forEach(button => {
   button.addEventListener("click", () => showTab(button.dataset.tab, { focusHeading: true }));
 });
 
+$("rv-view-progress").addEventListener("click", () => showTab("progress", { focusHeading: true }));
+
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
 
 /* ---------- "/" shortcut ----------
@@ -813,7 +815,6 @@ function closeQuiz() {
   $("rv-quiz-description").textContent = "Your earliest due ayah comes first.";
   quizForm.hidden = true;
   $("quiz-context").textContent = "";
-  $("arabic-more").open = false;
   quizInput.value = "";
   quizInputValidationError = false;
   arabicKeyboardFeedback.textContent = "";
@@ -1083,6 +1084,7 @@ $("surah-undo-open").addEventListener("click", () => {
 
 function invalidateGap() {
   ++gapGeneration;
+  setNotice($("revision-gap-message"));
   $("nearest-result").hidden = true;
   $("nearest-result").replaceChildren();
 }
@@ -1123,7 +1125,7 @@ $("nearest-btn").addEventListener("click", event => run(event.currentTarget, asy
       throw error;
     }
   }
-}));
+}, $("revision-gap-message")));
 
 /* ==========================================================================
    Surahs tab

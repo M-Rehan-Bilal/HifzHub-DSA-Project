@@ -662,160 +662,471 @@ select option {
    9. Sign-in screens (index.html and admin.html)
    ========================================================================== */
 
-.auth-page {
+/* Shared student / administrator sign-in portal. Dashboard styles are separate. */
+.portal-page {
   min-height: 100vh;
   min-height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  background: radial-gradient(ellipse at 15% 40%, var(--gold-tint), transparent 58%), var(--bg);
-}
-
-.auth-bar {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 0.7rem;
-  padding: 1rem clamp(1rem, 3vw, 2rem);
-}
-
-.auth-center {
-  flex: 1;
-  width: min(1050px, 100%);
-  margin: auto;
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-  align-items: center;
-  gap: clamp(2rem, 6vw, 5rem);
-  padding: 2rem;
+  grid-template-rows: auto 1fr;
+  background: radial-gradient(ellipse at 12% 15%, var(--gold-tint), transparent 55%), var(--bg);
+  padding: 0 clamp(1rem, 4vw, 3.25rem);
 }
 
-.auth-intro h2 {
-  margin: 1rem 0;
-  font-size: clamp(2rem, 4.2vw, 3.8rem);
-  line-height: 1.12;
-  letter-spacing: -0.05em;
-}
-
-.auth-intro>p {
-  max-width: 36ch;
-  font-size: 1.05rem;
-  color: var(--muted);
-}
-
-.auth-facts {
+.portal-header {
+  width: min(1120px, 100%);
+  margin-inline: auto;
+  min-height: 66px;
+  padding-block: .65rem;
   display: flex;
-  flex-wrap: wrap;
-  gap: 1.25rem;
-  margin-top: 2rem;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
 }
 
-.auth-facts span {
-  display: grid;
-  font-size: 0.8rem;
-  color: var(--muted);
-}
-
-.auth-facts strong {
-  font-size: 1.45rem;
+.portal-brand {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
   color: var(--gold);
 }
 
-.auth-card {
+.portal-brand-mark {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+}
+
+.portal-brand-mark svg {
   width: 100%;
-  max-width: 440px;
-  justify-self: center;
-  padding: 1.8rem;
-  text-align: center;
-  box-shadow: var(--shadow);
+  height: 100%;
+  fill: currentColor;
 }
 
-.auth-card h1 {
-  font-size: 1.5rem;
-  letter-spacing: -0.025em;
+.portal-brand strong {
+  display: block;
+  font-size: 1.3rem;
+  line-height: 1.1;
+  letter-spacing: -.035em;
 }
 
-.auth-card .stack {
-  text-align: left;
-}
-
-.tagline {
-  margin-top: 0.4rem;
+.portal-brand small {
+  display: block;
+  margin-top: .1rem;
+  font-size: .73rem;
   color: var(--muted);
 }
 
-.segmented {
+.portal-main {
+  display: grid;
+  align-items: center;
+  justify-items: center;
+  min-width: 0;
+  padding: .75rem 0 1.6rem;
+}
+
+.portal-shell {
+  width: min(1040px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .96fr);
+  border: 1px solid var(--border);
+  border-radius: 23px;
+  background: var(--surface);
+  box-shadow: 0 22px 70px rgba(0, 0, 0, .15);
+  overflow: hidden;
+}
+
+.portal-story {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 1.25rem;
+  padding: clamp(1.5rem, 3.5vw, 2.8rem);
+  background: radial-gradient(ellipse at 72% 5%, #365343 0%, transparent 55%), linear-gradient(145deg, #203d30, #112820 80%);
+  color: #f5f5ee;
+  min-width: 0;
+}
+
+.portal-story::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: repeating-linear-gradient(45deg, transparent 0 36px, rgba(232, 197, 120, .045) 36px 37px), repeating-linear-gradient(-45deg, transparent 0 36px, rgba(232, 197, 120, .045) 36px 37px);
+  mask-image: linear-gradient(to bottom, #000, transparent 85%);
+}
+
+.portal-story-art {
+  color: #e9c578;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.portal-book {
+  width: clamp(132px, 16vw, 200px);
+  height: auto;
+  display: block;
+}
+
+.portal-kicker {
+  color: #e9c578;
+  font-size: .71rem;
+  font-weight: 800;
+  letter-spacing: .13em;
+}
+
+.portal-story h2 {
+  margin-top: .48rem;
+  font-size: clamp(1.9rem, 3.2vw, 2.85rem);
+  line-height: 1.12;
+  letter-spacing: -.048em;
+  font-weight: 700;
+}
+
+.portal-description {
+  margin-top: .7rem;
+  color: #d0ddd2;
+  max-width: 43ch;
+  font-size: .94rem;
+  line-height: 1.55;
+}
+
+.portal-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+  gap: .6rem;
+  border-top: 1px solid #ffffff24;
+  padding-top: 1rem;
+}
+
+.portal-facts>div {
+  display: grid;
+  gap: .12rem;
+}
+
+.portal-facts strong {
+  font-size: 1.5rem;
+  color: #e9c578;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.portal-facts span {
+  font-size: .74rem;
+  color: #d0ddd2;
+}
+
+.portal-features {
+  display: grid;
+  gap: .6rem;
+  border-top: 1px solid #ffffff24;
+  padding-top: .9rem;
+  width: 100%;
+}
+
+.portal-features span {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  color: #d0ddd2;
+  font-size: .82rem;
+}
+
+.portal-features span::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: 1px solid #e9c578;
+  transform: rotate(45deg);
+  flex: none;
+}
+
+.portal-form {
+  min-width: 0;
+  padding: clamp(1.35rem, 3.5vw, 2.6rem);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1.1rem;
+}
+
+.portal-role-picker {
+  display: grid;
+  gap: .42rem;
+}
+
+.portal-role-label {
+  color: var(--muted);
+  font-size: .75rem;
+  font-weight: 650;
+}
+
+.portal-roles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .45rem;
+}
+
+.portal-role {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: .45rem;
+  min-width: 0;
+  min-height: 48px;
+  padding: .5rem .6rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--muted);
+  text-decoration: none;
+  font-size: .88rem;
+  font-weight: 650;
+  transition: background .15s, border-color .15s, color .15s;
+}
+
+.portal-role svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.portal-role.is-current {
+  background: var(--gold-tint);
+  color: var(--gold);
+  border-color: var(--gold);
+}
+
+.portal-role:not(.is-current):hover {
+  border-color: var(--gold);
+  color: var(--gold);
+  background: var(--gold-tint);
+}
+
+.portal-role-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+  margin-left: auto;
+}
+
+.portal-role-arrow {
+  font-size: .95rem;
+  line-height: 1;
+  margin-left: auto;
+}
+
+.portal-form-heading h1 {
+  font-size: clamp(1.5rem, 2.6vw, 2rem);
+  letter-spacing: -.045em;
+  line-height: 1.18;
+}
+
+.portal-form-heading .tagline {
+  color: var(--muted);
+  font-size: .89rem;
+  margin-top: .4rem;
+}
+
+.portal-form .segmented {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 4px;
-  margin: 1.25rem 0;
+  margin: 0;
   padding: 4px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 11px;
   background: var(--surface-2);
 }
 
-.seg {
-  min-height: 40px;
-  padding: 0.5rem;
+.portal-form .seg {
+  min-height: 35px;
   border: 0;
-  border-radius: 999px;
-  background: none;
+  border-radius: 7px;
+  background: transparent;
   color: var(--muted);
-  font-weight: 600;
+  font-size: .85rem;
+  font-weight: 650;
   cursor: pointer;
 }
 
-.seg:hover {
+.portal-form .seg:hover {
   color: var(--text);
 }
 
-.seg.is-active {
-  background: var(--gold-btn);
-  color: var(--on-gold);
+.portal-form .seg.is-active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 5px #00000018;
 }
 
-/* Admin sign-in uses this wrapper */
-.auth-view {
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  padding: 1.5rem;
+.portal-form .stack {
+  gap: .8rem;
 }
 
-.auth-view.auth-inline {
-  min-height: auto;
-  padding: 2.5rem 0 1rem;
+.portal-form .field {
+  gap: .3rem;
 }
 
-@media (max-width: 800px) {
-  .auth-center {
+.portal-form label {
+  font-size: .84rem;
+  color: var(--text);
+}
+
+.portal-form input {
+  min-height: 44px;
+  padding: .55rem .8rem;
+  font-size: 1rem;
+}
+
+.portal-form .btn-primary {
+  min-height: 45px;
+  margin-top: .15rem;
+}
+
+.portal-form .notice {
+  margin: 0;
+  font-size: .83rem;
+}
+
+.portal-form .hint {
+  font-size: .76rem;
+}
+
+/* Short desktop viewports: retain the entire normal form without hiding content. */
+@media (min-width: 761px) and (max-height: 710px) {
+  .portal-header {
+    min-height: 54px;
+    padding-block: .35rem;
+  }
+
+  .portal-main {
+    padding: .3rem 0 .8rem;
+  }
+
+  .portal-story {
+    padding: 1.5rem 2rem;
+    gap: .8rem;
+  }
+
+  .portal-book {
+    width: 150px;
+  }
+
+  .portal-story h2 {
+    font-size: clamp(1.85rem, 3vw, 2.5rem);
+  }
+
+  .portal-description {
+    margin-top: .5rem;
+    font-size: .88rem;
+  }
+
+  .portal-facts,
+  .portal-features {
+    padding-top: .7rem;
+  }
+
+  .portal-form {
+    padding: 1.25rem 1.8rem;
+    gap: .7rem;
+  }
+
+  .portal-role {
+    min-height: 44px;
+  }
+
+  .portal-form .stack {
+    gap: .65rem;
+  }
+}
+
+@media (max-width: 760px) {
+  .portal-page {
+    padding-inline: clamp(.75rem, 3vw, 1.5rem);
+  }
+
+  .portal-header {
+    min-height: 58px;
+  }
+
+  .portal-main {
+    padding: .5rem 0 1rem;
+  }
+
+  .portal-shell {
     grid-template-columns: minmax(0, 1fr);
-    gap: 1.4rem;
-    max-width: 520px;
-    padding: 1.25rem;
+    max-width: 470px;
+    border-radius: 17px;
   }
 
-  .auth-intro h2 {
-    font-size: 2rem;
+  .portal-story {
+    padding: .8rem 1.1rem;
+    display: grid;
+    grid-template-columns: 70px minmax(0, 1fr);
+    align-items: center;
+    gap: .7rem;
   }
 
-  .auth-intro>p,
-  .auth-facts {
+  .portal-book {
+    width: 70px;
+  }
+
+  .portal-kicker {
+    font-size: .58rem;
+    letter-spacing: .08em;
+  }
+
+  .portal-story h2 {
+    margin-top: .25rem;
+    font-size: 1.23rem;
+    line-height: 1.13;
+  }
+
+  .portal-description,
+  .portal-facts,
+  .portal-features {
     display: none;
   }
+
+  .portal-form {
+    padding: 1.05rem 1.2rem;
+    gap: .8rem;
+  }
+
+  .portal-form-heading h1 {
+    font-size: 1.55rem;
+  }
+
+  .portal-form .stack {
+    gap: .65rem;
+  }
 }
 
-@media (max-width: 560px) {
-  .auth-center {
-    padding: 0.85rem;
+@media (max-width: 360px) {
+  .portal-form {
+    padding: .9rem;
   }
 
-  .auth-intro h2 {
-    font-size: 1.75rem;
+  .portal-role {
+    padding-inline: .45rem;
+    gap: .3rem;
   }
 
-  .auth-card {
-    padding: 1.2rem;
+  .portal-story {
+    grid-template-columns: 55px minmax(0, 1fr);
+  }
+
+  .portal-book {
+    width: 55px;
   }
 }
 
