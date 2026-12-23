@@ -127,7 +127,7 @@ struct BinaryStorage::PendingProgress
     UserHeader header;
     AyahProgress progress;
     HistoryRecord history;
-    uint64_t history_index;
+    uint64_t history_record_index; // Zero-based record number in history.log, for journal replay.
 };
 
 #pragma pack(pop)
@@ -576,8 +576,8 @@ bool BinaryStorage::apply_progress(
             users,
             record_offset<UserDiskRecord>(
                 users_header.record_count)) ||
-        history_header.record_count < pending.history_index ||
-        history_header.record_count - pending.history_index > 1)
+        history_header.record_count < pending.history_record_index ||
+        history_header.record_count - pending.history_record_index > 1)
     {
         return false;
     }
@@ -606,12 +606,12 @@ bool BinaryStorage::apply_progress(
     }
 
     // Prevent duplicate history events during recovery
-    if (history_header.record_count > pending.history_index)
+    if (history_header.record_count > pending.history_record_index)
         return true;
 
     // Append the history event
     history.seekp(
-        record_offset<HistoryRecord>(pending.history_index));
+        record_offset<HistoryRecord>(pending.history_record_index));
 
     return write_record(history, event) &&
            bool(history.flush()) &&
@@ -770,7 +770,7 @@ struct BinaryStorage::PendingRestore
 {
     UserDiskRecord user;
     HistoryRecord event;
-    uint64_t history_index;
+    uint64_t history_record_index; // Zero-based record number in history.log, for journal replay.
 };
 #pragma pack(pop)
 
@@ -826,13 +826,13 @@ bool BinaryStorage::apply_restore(const PendingRestore &pending)
         uh.version != FileVersion::Initial || hh.version != FileVersion::Initial ||
         uh.record_count > MAX_USERS || event.student_id >= uh.record_count ||
         !has_records(users, record_offset<UserDiskRecord>(uh.record_count)) ||
-        hh.record_count < pending.history_index || hh.record_count - pending.history_index > 1)
+        hh.record_count < pending.history_record_index || hh.record_count - pending.history_record_index > 1)
         return false;
     users.seekp(record_offset<UserDiskRecord>(event.student_id));
     if (!write_record(users, pending.user) || !users.flush())
         return false;
-    if (hh.record_count > pending.history_index)
+    if (hh.record_count > pending.history_record_index)
         return true;
-    history.seekp(record_offset<HistoryRecord>(pending.history_index));
+    history.seekp(record_offset<HistoryRecord>(pending.history_record_index));
     return write_record(history, event) && bool(history.flush()) && write_count(history, hh.record_count + 1);
 }

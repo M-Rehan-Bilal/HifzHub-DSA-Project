@@ -76,6 +76,21 @@ struct StudentRuntime
     }
 };
 
+// Caller holds the state mutex exclusively. Only obsolete entries are discarded.
+inline const UndoEntry *latest_undo(const UserDiskRecord &user, StudentRuntime &runtime)
+{
+    while (!runtime.undo.empty())
+    {
+        const auto &entry = runtime.undo.top();
+        const auto &current = user.progress[entry.ayah_id];
+        if (runtime.progress_version[entry.ayah_id] == entry.progress_version &&
+            current.status == entry.after.status && current.due_minutes == entry.after.due_minutes)
+            return &entry;
+        runtime.undo.pop();
+    }
+    return nullptr;
+}
+
 // Five successful revisions complete the initial cycle.
 inline bool revision_cycle_complete(const AyahProgress &progress)
 {

@@ -19,6 +19,7 @@
     href="https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400&amp;family=Inter:wght@400;500;600;700;800&amp;display=swap"
     rel="stylesheet" />
   <link href="style.css" rel="stylesheet" />
+  <link href="revise.css" rel="stylesheet" />
 </head>
 
 <body class="student-body">
@@ -148,64 +149,93 @@
       <p aria-live="polite" class="notice" id="app-message" role="status"></p>
       <!-- ---------- REVISE ---------- -->
       <section aria-labelledby="revise-title" class="panel" data-panel="revise" id="panel-revise">
-        <div class="panel-head"><span class="section-kicker">YOUR LEARNING JOURNEY</span>
-          <h2 id="revise-title" tabindex="-1">Today's revision</h2>
-          <p class="muted">Recall the hidden word to keep each ayah on its schedule.</p>
-        </div>
-        <div class="stats">
-          <div class="stat stat-memorized"><span class="stat-label">Memorized</span><strong class="stat-value"
-              id="stat-memorized">–</strong></div>
-          <div class="stat stat-forgotten"><span class="stat-label">Forgotten</span><strong class="stat-value"
-              id="stat-forgotten">–</strong></div>
-          <div class="stat stat-remaining"><span class="stat-label">Not memorized</span><strong class="stat-value"
-              id="stat-not">–</strong></div>
-          <div class="stat stat-points"><span class="stat-label">Points</span><strong class="stat-value"
-              id="stat-points">–</strong></div>
-        </div>
-        <article aria-labelledby="journey-title" class="journey-strip">
+        <header class="rv-head">
           <div>
-            <p class="section-kicker">JUZ AMMA</p>
-            <h3 id="journey-title">Your memorization journey</h3>
-            <p class="muted small" id="journey-copy">Loading your progress…</p>
+            <span class="section-kicker">Spaced revision</span>
+            <h2 id="revise-title" tabindex="-1">Revision studio</h2>
+            <p class="muted">Recall, revise and strengthen your memorization.</p>
           </div>
-          <div class="journey-meter">
-            <div class="journey-top"><span>Overall mastery</span><strong id="journey-percent">—</strong></div><progress
-              aria-label="Memorized ayat out of 564" id="journey-progress" max="564" value="0"></progress>
+          <div class="rv-mastery">
+            <div class="rv-mastery-top"><span>Juz Amma mastery</span><strong id="journey-percent">—</strong></div>
+            <progress aria-label="Memorized ayat out of 564" id="journey-progress" max="564" value="0"></progress>
+            <small class="muted" id="journey-copy">Loading your progress…</small>
           </div>
-        </article>
-        <div class="grid-2 revision-grid">
-          <article aria-labelledby="quiz-title" class="card primary-lesson">
-            <span class="section-kicker">SPACED REVISION</span>
-            <h3 id="quiz-title">Revision quiz</h3>
-            <p class="muted">The ayah due soonest appears with one word hidden.</p>
-            <div class="revision-readiness" aria-label="Revision availability">
-              <div><span>Due now</span><strong id="revision-due-count">—</strong><small id="revision-next-time">Checking
-                  schedule…</small></div>
-              <div><span>Answers remaining</span><strong id="revision-allowance">—</strong><small
-                  id="revision-window">Checking allowance…</small></div>
+        </header>
+
+        <section class="rv-schedule card" aria-label="Your revision schedule">
+          <div class="rv-schedule-item">
+            <span class="rv-status-icon" aria-hidden="true"><svg viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3 2" />
+              </svg></span>
+            <div class="rv-schedule-copy"><span class="rv-metric-label">Revisions due</span><strong
+                id="revision-due-count">—</strong>
+              <p class="rv-meta" id="revision-next-time">Checking schedule…</p>
             </div>
-            <p class="muted small" id="revision-availability" role="status"></p>
-            <div class="btn-row mt-3">
-              <button class="btn btn-primary" id="next-revision-btn" type="button">Get next revision</button>
+          </div>
+          <div class="rv-schedule-item">
+            <span class="rv-status-icon" aria-hidden="true"><svg viewBox="0 0 24 24">
+                <path d="M9 11l2 2 4-4M8 3h8l3 3v15H5V3zM8 17h8" />
+              </svg></span>
+            <div class="rv-schedule-copy"><span class="rv-metric-label">Answers remaining</span><strong
+                id="revision-allowance">—</strong>
+              <p class="rv-meta" id="revision-window">Checking allowance…</p>
             </div>
-            <p aria-live="polite" class="notice quiz-notice" id="quiz-message" role="status"></p>
-            <div class="revision-correction" id="revision-correction" hidden><span>Correct word</span><strong lang="ar"
-                dir="rtl" id="revision-correct-word"></strong><small>Review the ayah before memorizing it again.</small>
+          </div>
+          <p class="rv-availability" id="revision-availability" role="status"></p>
+        </section>
+
+        <article aria-labelledby="quiz-title" class="card rv-quiz">
+          <div class="rv-quiz-top">
+            <div class="rv-quiz-title">
+              <h3 id="quiz-title">Revision practice</h3>
+              <p class="muted small" id="rv-quiz-description">Your earliest due ayah comes first.</p>
             </div>
-            <form class="quiz-form" hidden="" id="quiz-form">
-              <div class="quiz-question-area">
-                <p class="quiz-context" id="quiz-context"></p>
-                <p class="quran quiz-text" dir="rtl" id="quiz-text" lang="ar"></p>
-                <label for="quiz-answer">Type the missing word</label>
-                <div class="answer-row">
-                  <input autocomplete="off" autocapitalize="off" dir="rtl" id="quiz-answer" enterkeyhint="done"
-                    lang="ar" spellcheck="false" type="text" aria-describedby="arabic-keyboard-help arabic-map-status"
-                    placeholder="اكتب الكلمة الناقصة" />
-                </div>
+            <span class="rv-session-label" id="rv-session-label">Ready when you are</span>
+          </div>
+          <p aria-live="polite" class="notice rv-notice" id="quiz-message" role="status"></p>
+          <div class="rv-correction" hidden id="revision-correction">
+            <span>Correct word</span><strong dir="rtl" id="revision-correct-word" lang="ar"></strong>
+            <small>Review the ayah before memorizing it again.</small>
+          </div>
+
+          <div class="rv-empty" id="rv-empty">
+            <div class="rv-empty-art" aria-hidden="true">
+              <svg viewBox="0 0 128 100" fill="none">
+                <path class="rv-art-halo"
+                  d="M64 3 77 17l19-1 7 17 17 8-2 19 9 16-14 13-17-1-15 10-17-8-17 8-15-10-17 1L1 76l9-16-2-19 17-8 7-17 19 1Z" />
+                <path class="rv-art-book"
+                  d="M64 34c-11-8-26-10-42-5v43c15-5 31-3 42 5 11-8 27-10 42-5V29c-16-5-31-3-42 5Zm0 0v43M31 42c9-1 17 0 24 3m-24 7c9-1 17 0 24 3m18-10c7-3 15-4 24-3m-24 13c7-3 15-4 24-3" />
+              </svg>
+            </div>
+            <h4 id="rv-empty-title">Ready to revise?</h4>
+            <p id="rv-empty-copy">Open your next due ayah and recall the missing word.</p>
+            <button class="btn btn-primary rv-next" id="next-revision-btn" type="button">Get next revision <span
+                aria-hidden="true">→</span></button>
+          </div>
+
+          <form class="rv-form" hidden id="quiz-form">
+            <div class="rv-question">
+              <div class="rv-stage">
+                <div class="rv-stage-top"><span class="rv-context" id="quiz-context"></span><span class="rv-stage-mark"
+                    aria-hidden="true">✦</span></div>
+                <p class="rv-ayah quran" dir="rtl" id="quiz-text" lang="ar"></p>
+                <p class="rv-task" id="rv-task-copy">Recall the missing word.</p>
               </div>
-              <fieldset class="arabic-keyboard" id="arabic-keyboard">
-                <legend>Arabic keyboard</legend>
-                <div class="keyboard-toolbar">
+              <div class="rv-answer">
+                <label class="rv-label" for="quiz-answer">Your answer</label>
+                <input aria-describedby="arabic-keyboard-help arabic-map-status" autocapitalize="off" autocomplete="off"
+                  dir="rtl" enterkeyhint="done" id="quiz-answer" lang="ar" placeholder="اكتب الكلمة الناقصة"
+                  spellcheck="false" type="text" />
+                <p class="rv-answer-hint" id="arabic-keyboard-help">Harakat are optional. Use the keyboard or type its
+                  shortcuts.</p>
+              </div>
+            </div>
+
+            <fieldset class="rv-keyboard" id="arabic-keyboard">
+              <legend>Arabic keyboard</legend>
+              <div class="rv-kb-body">
+                <div class="rv-kb-bar">
                   <label for="arabic-map-mode">Typing layout</label>
                   <select id="arabic-map-mode">
                     <option value="phonetic">Phonetic (single key)</option>
@@ -213,38 +243,55 @@
                     <option value="off">Native / no mapping</option>
                   </select>
                 </div>
-                <p class="arabic-keyboard-help" id="arabic-keyboard-help">Click a letter or type the key shown below it.
-                  Harakat are optional.</p>
-                <p class="arabic-map-status" id="arabic-map-status" aria-live="polite"></p>
-                <div class="arabic-keys" id="arabic-keys" role="group" aria-label="Arabic letter keys"></div>
-                <details class="keyboard-more" id="arabic-more">
+                <p class="rv-kb-status" id="arabic-map-status" aria-live="polite"></p>
+                <div aria-label="Arabic letters" class="rv-keys" id="arabic-keys" role="group"></div>
+                <details class="rv-more" id="arabic-more">
                   <summary>More letters &amp; forms</summary>
-                  <div class="arabic-extra-keys" id="arabic-extra-keys" role="group"
-                    aria-label="Additional Arabic letters"></div>
+                  <div aria-label="Additional Arabic letters" class="rv-keys rv-keys-extra" id="arabic-extra-keys"
+                    role="group"></div>
                 </details>
-                <div class="arabic-keyboard-actions">
-                  <button class="btn btn-ghost" id="arabic-clear" type="button">Clear</button>
-                  <button class="btn btn-ghost" id="arabic-space" type="button">Space</button>
-                  <button class="btn btn-ghost" id="arabic-backspace" type="button"
-                    aria-label="Delete previous character">⌫ Delete</button>
+                <div class="rv-kb-footer">
+                  <button class="btn btn-ghost btn-sm" id="arabic-clear" type="button">Clear</button>
+                  <button class="btn btn-ghost btn-sm" id="arabic-space" type="button">Space</button>
+                  <button aria-label="Delete previous character" class="btn btn-ghost btn-sm" id="arabic-backspace"
+                    type="button">⌫ Delete</button>
                 </div>
-                <p class="arabic-keyboard-feedback" id="arabic-keyboard-feedback" role="status"></p>
-              </fieldset>
-              <button class="btn btn-primary quiz-check" type="submit">Check answer</button>
-            </form>
+                <p class="rv-kb-feedback" id="arabic-keyboard-feedback" role="status"></p>
+              </div>
+            </fieldset>
+            <div class="rv-submit"><button class="btn btn-primary rv-check" type="submit">Check answer <span
+                  aria-hidden="true">→</span></button><span class="rv-enter-hint muted">or press Enter</span></div>
+          </form>
+        </article>
 
-          </article>
-          <article aria-labelledby="tools-title" class="card quick-tools">
-            <span class="section-kicker">QUICK ACTIONS</span>
-            <h3 id="tools-title">Learning tools</h3>
-            <p class="muted">Changed your mind? Undo the last status change, or jump to the nearest ayah that still
-              needs work.</p>
-            <div class="btn-row mt-3">
-              <button class="btn btn-ghost" id="undo-btn" type="button">Undo last change</button>
-              <button class="btn btn-ghost" id="nearest-btn" type="button">Find nearest gap</button>
+        <div class="rv-bottom">
+          <section aria-labelledby="progress-stats-title" class="card rv-panel">
+            <h3 id="progress-stats-title">Your progress</h3>
+            <div class="rv-stats">
+              <div class="rv-stat rv-stat-memorized"><span>Memorized</span><strong id="stat-memorized">–</strong></div>
+              <div class="rv-stat rv-stat-forgotten"><span>Forgotten</span><strong id="stat-forgotten">–</strong></div>
+              <div class="rv-stat"><span>Not memorized</span><strong id="stat-not">–</strong></div>
+              <div class="rv-stat rv-stat-points"><span>Points</span><strong id="stat-points">–</strong></div>
             </div>
-            <div class="nearest" hidden="" id="nearest-result"></div>
-          </article>
+          </section>
+          <section aria-labelledby="tools-title" class="card rv-panel rv-tools">
+            <h3 id="tools-title">Learning tools</h3>
+            <p class="muted small">Undo a memorization action or find an ayah to learn.</p>
+            <div class="rv-tool-actions">
+              <button class="btn btn-ghost" id="undo-btn" type="button" disabled
+                aria-describedby="revision-undo-hint"><span aria-hidden="true">↶</span> Undo memorization</button>
+              <button class="btn btn-ghost" id="nearest-btn" type="button">Find learning gap <span
+                  aria-hidden="true">→</span></button>
+            </div>
+            <div class="undo-preview" id="revision-undo-hint" aria-live="polite">
+              <span class="undo-caption">Latest memorization · all Surahs</span>
+              <strong id="revision-undo-name">Checking availability…</strong>
+              <span class="muted small" id="revision-undo-effect"></span>
+            </div>
+            <p class="muted small">Learning gaps: forgotten ayat first, then unlearned ayat.</p>
+            <div class="rv-nearest" hidden id="nearest-result" role="status"></div>
+            <p class="notice" id="revision-undo-message" role="status"></p>
+          </section>
         </div>
       </section>
       <!-- ---------- SURAHS ---------- -->
@@ -297,6 +344,20 @@
                   <option value="accuracy">Fewest mistakes first</option>
                   <option value="progress">Progress (Memorized first)</option>
                 </select>
+              </div>
+              <div class="memorize-tools" aria-label="Memorization actions">
+                <div class="memorize-tools-copy">
+                  <strong>Memorization</strong>
+                  <p class="muted small" id="surah-undo-hint">Checking latest memorization…</p>
+                  <strong class="undo-target" id="surah-undo-name"></strong>
+                  <p class="muted small" id="surah-undo-effect"></p>
+                </div>
+                <div class="undo-toolbar-actions">
+                  <button class="btn btn-ghost btn-sm" id="surah-undo-btn" type="button" disabled
+                    aria-describedby="surah-undo-hint surah-undo-name surah-undo-effect">↶ Undo memorization</button>
+                  <button class="btn btn-ghost btn-sm" id="surah-undo-open" type="button" hidden>Open Surah →</button>
+                </div>
+                <p class="notice" id="surah-action-message" role="status"></p>
               </div>
               <div class="ayah-list" id="ayah-list"></div>
             </article>

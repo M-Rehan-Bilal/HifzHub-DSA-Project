@@ -71,7 +71,7 @@ namespace
         if (!state.storage.save_progress(header, progress, event))
             return false;
 
-        state.history.insert(event.timestamp, event); // NEW: index the event
+        state.history.insert(event.timestamp, event); // Insert the complete event into the in-memory Skip List.
 
         auto &user = state.users[id];
         update_rank(state, std::string(user.header.username),
@@ -302,20 +302,16 @@ namespace
 
         auto &user = state.users[*id];
         auto &runtime = state.runtime[*id];
-        // Discard obsolete undo entries until the most recent valid click.
-        while (!runtime.undo.empty())
-        {
-            const auto &candidate = runtime.undo.top();
-            const auto &current = user.progress[candidate.ayah_id];
-            if (runtime.progress_version[candidate.ayah_id] == candidate.progress_version &&
-                current.status == candidate.after.status && current.due_minutes == candidate.after.due_minutes)
-                break;
-            runtime.undo.pop();
-        }
-        if (runtime.undo.empty())
-            return error(request, StatusCode::Conflict_409, "No unchanged memorization action can be undone.");
-        const UndoEntry entry = runtime.undo.top();
-        runtime.undo.pop();
+        const UndoEntry *candidate = latest_undo(user, runtime);
+        if (!candidate)
+            return error(request, StatusCode::Conflict_409, "No eligible memorization to undo.");
+        if (!request.undo_target_valid)
+            return error(request, StatusCode::BadRequest_400, "Load the latest memorization before undoing it.");
+        if (request.surah != 0 && state.ayahs[candidate->ayah_id].surah_num != request.surah)
+            return error(request, StatusCode::Conflict_409, "The latest memorization belongs to another Surah. No progress was changed.");
+        if (candidate->ayah_id != request.ayah_id || candidate->progress_version != request.undo_version)
+            return error(request, StatusCode::Conflict_409, "The latest memorization changed. Review the updated action and try again.");
+        const UndoEntry entry = *candidate;
 
         // Take back only the points this click gave. Points from later quiz answers stay.
         UserHeader header = user.header;
@@ -331,6 +327,7 @@ namespace
             return storage_error(state, request);
         }
 
+        runtime.undo.pop();
         if (entry.before.status == STATUS_MEMORIZED)
             runtime.revisions.push(RevisionEntry{entry.before.due_minutes, entry.ayah_id});
 

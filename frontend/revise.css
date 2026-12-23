@@ -1,0 +1,870 @@
+/* HifzHub · Revision studio. Loaded after the shared stylesheet.
+   The quiz gets the full workspace; progress and tools sit below it. */
+#panel-revise {
+  display: grid;
+  gap: .85rem;
+}
+
+.student-body .app-main:has(#panel-revise:not(.hidden)) {
+  padding-top: .95rem;
+}
+
+.app-main:has(#panel-revise:not(.hidden)) .workspace-crumb {
+  padding-bottom: .55rem;
+}
+
+.rv-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  margin: .35rem 0 .15rem;
+}
+
+.rv-head>div {
+  min-width: 0;
+}
+
+.rv-head h2 {
+  font-size: clamp(1.65rem, 2.7vw, 2.2rem);
+  line-height: 1.15;
+  letter-spacing: -.045em;
+  margin: .2rem 0 .35rem;
+}
+
+.rv-head p {
+  font-size: .9rem;
+}
+
+.rv-mastery {
+  flex: 0 1 290px;
+  display: grid;
+  gap: .4rem;
+}
+
+.rv-mastery-top {
+  display: flex;
+  justify-content: space-between;
+  gap: .5rem;
+  align-items: baseline;
+  color: var(--muted);
+  font-size: .8rem;
+  font-weight: 600;
+}
+
+.rv-mastery-top strong {
+  color: var(--gold);
+  font-size: 1.1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.rv-mastery progress {
+  width: 100%;
+  height: 7px;
+  border: 0;
+  border-radius: 100px;
+  overflow: hidden;
+  appearance: none;
+  background: var(--surface-3);
+  color: var(--gold-btn);
+}
+
+.rv-mastery progress::-webkit-progress-bar {
+  background: var(--surface-3);
+  border-radius: 100px;
+}
+
+.rv-mastery progress::-webkit-progress-value {
+  background: linear-gradient(90deg, var(--meter-from), var(--gold-btn));
+  border-radius: 100px;
+}
+
+.rv-mastery progress::-moz-progress-bar {
+  background: var(--gold-btn);
+  border-radius: 100px;
+}
+
+.rv-mastery small {
+  font-size: .76rem;
+}
+
+/* Compact live schedule; no permanent side column. */
+.rv-schedule {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: .7rem 1.15rem;
+  gap: .65rem 1.25rem;
+}
+
+.rv-schedule-item {
+  display: flex;
+  align-items: flex-start;
+  gap: .8rem;
+  min-width: 0;
+}
+
+.rv-schedule-item+.rv-schedule-item {
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: 1.25rem;
+}
+
+.rv-status-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  background: var(--gold-tint);
+  color: var(--gold);
+  border-radius: 12px;
+  flex: none;
+}
+
+.rv-status-icon svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rv-schedule-copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: .1rem .8rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.rv-metric-label {
+  color: var(--muted);
+  font-size: .83rem;
+  font-weight: 650;
+}
+
+.rv-schedule-copy strong {
+  color: var(--gold);
+  font-size: 1.45rem;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.rv-meta {
+  grid-column: 1/-1;
+  font-size: .78rem;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.rv-availability {
+  grid-column: 1/-1;
+  margin: 0;
+  padding: .55rem .7rem;
+  color: var(--warn);
+  background: var(--warn-bg);
+  border-radius: 8px;
+  font-size: .82rem;
+  font-weight: 600;
+}
+
+.rv-availability:empty {
+  display: none;
+}
+
+/* Quiz workspace */
+.rv-quiz {
+  container-type: inline-size;
+  display: grid;
+  gap: .75rem;
+  padding: 1.05rem 1.15rem;
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+  scroll-margin-top: .75rem;
+}
+
+.rv-quiz-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem 1rem;
+  flex-wrap: wrap;
+}
+
+.rv-quiz-title {
+  min-width: 0;
+}
+
+.rv-quiz-title h3 {
+  font-size: 1.18rem;
+  margin: 0 0 .15rem;
+  letter-spacing: -.02em;
+}
+
+.rv-session-label {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  padding: .3rem .65rem;
+  border-radius: 999px;
+  font-size: .72rem;
+  font-weight: 650;
+}
+
+.rv-quiz:has(.rv-form:not([hidden])) .rv-session-label {
+  color: var(--ok);
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+}
+
+.rv-session-label::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.rv-notice {
+  margin: 0;
+  scroll-margin-top: 1rem;
+}
+
+.rv-correction {
+  display: grid;
+  gap: .15rem;
+  justify-items: start;
+  padding: .8rem 1rem;
+  border: 1px solid var(--danger-border);
+  border-radius: 12px;
+  background: var(--danger-bg);
+}
+
+.rv-correction span {
+  font-size: .75rem;
+  font-weight: 700;
+  color: var(--danger);
+}
+
+.rv-correction strong {
+  font-family: var(--font-quran);
+  font-size: 1.8rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.rv-correction small {
+  color: var(--muted);
+}
+
+.rv-empty {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: .55rem;
+  text-align: center;
+  min-height: 255px;
+  padding: 1.5rem;
+  border: 1px solid var(--quran-border);
+  border-radius: 14px;
+  background: radial-gradient(ellipse at 50% 0%, var(--gold-tint), transparent 75%), var(--surface-2);
+}
+
+.rv-empty-art {
+  width: 100px;
+  height: 78px;
+  color: var(--gold);
+}
+
+.rv-empty-art svg {
+  width: 100%;
+  height: 100%;
+}
+
+.rv-art-halo {
+  fill: var(--gold-tint);
+  stroke: var(--quran-border);
+}
+
+.rv-art-book {
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.rv-empty h4 {
+  margin: .15rem 0 0;
+  font-size: 1.2rem;
+  letter-spacing: -.02em;
+}
+
+.rv-empty p {
+  color: var(--muted);
+  font-size: .87rem;
+  max-width: 45ch;
+}
+
+.rv-next {
+  margin-top: .55rem;
+  min-width: min(210px, 100%);
+}
+
+.rv-form {
+  display: grid;
+  grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+  grid-template-areas: "question keyboard" "submit keyboard";
+  gap: .7rem 1rem;
+  align-items: start;
+  margin: 0;
+}
+
+.rv-question {
+  grid-area: question;
+  display: grid;
+  gap: .7rem;
+  min-width: 0;
+}
+
+.rv-stage {
+  display: grid;
+  gap: .45rem;
+  min-width: 0;
+  padding: .75rem .9rem .85rem;
+  border: 1px solid var(--quran-border);
+  border-radius: 14px;
+  background: radial-gradient(ellipse at 100% 0%, var(--gold-tint), transparent 75%), var(--quran-bg);
+}
+
+.rv-stage-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .4rem;
+}
+
+.rv-context {
+  color: var(--gold);
+  font-size: .79rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.rv-stage-mark {
+  font-size: 1rem;
+  color: var(--gold);
+  opacity: .8;
+}
+
+.rv-ayah {
+  display: block;
+  margin: 0;
+  min-height: 78px;
+  padding: .25rem 0;
+  align-content: center;
+  font-family: var(--font-quran);
+  font-size: clamp(1.85rem, 3vw, 2.35rem);
+  line-height: 1.95;
+  text-align: center;
+  color: var(--text);
+  direction: rtl;
+  overflow-wrap: anywhere;
+}
+
+.rv-ayah .blank {
+  display: inline-block;
+  min-width: 2.4em;
+  height: .8em;
+  margin: 0 .16em;
+  vertical-align: baseline;
+  border-bottom: 2px solid var(--gold);
+  background: var(--gold-tint);
+  border-radius: 5px 5px 2px 2px;
+}
+
+.rv-task {
+  text-align: center;
+  font-size: .76rem;
+  color: var(--muted);
+}
+
+.rv-answer {
+  display: grid;
+  gap: .4rem;
+}
+
+.rv-label {
+  color: var(--text);
+  font-size: .85rem;
+  font-weight: 700;
+}
+
+.rv-answer #quiz-answer {
+  min-height: 51px;
+  padding: .35rem .9rem;
+  border-radius: 11px;
+  font-family: var(--font-quran);
+  font-size: 1.55rem;
+  line-height: 1.5;
+}
+
+.rv-answer-hint {
+  color: var(--muted);
+  font-size: .74rem;
+  line-height: 1.4;
+}
+
+.rv-submit {
+  grid-area: submit;
+  display: grid;
+  align-items: center;
+  gap: .35rem;
+  align-self: start;
+}
+
+.rv-check {
+  width: 100%;
+  min-height: 46px;
+  justify-content: center;
+}
+
+.rv-enter-hint {
+  text-align: center;
+  font-size: .72rem;
+}
+
+/* Keyboard: 30 primary keys, in complete rows of 10 / 6 / 5. */
+.rv-keyboard {
+  grid-area: keyboard;
+  container-type: inline-size;
+  min-width: 0;
+  margin: 0;
+  padding: .75rem .9rem .9rem;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.rv-keyboard legend {
+  padding: 0 .4rem;
+  color: var(--text);
+  font-size: .85rem;
+  font-weight: 700;
+}
+
+.rv-keyboard:disabled {
+  opacity: .7;
+}
+
+.rv-kb-body {
+  display: grid;
+  gap: .55rem;
+}
+
+.rv-kb-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .45rem .8rem;
+  flex-wrap: wrap;
+}
+
+.rv-kb-bar label {
+  color: var(--muted);
+  font-size: .76rem;
+  font-weight: 650;
+}
+
+.rv-kb-bar select {
+  flex: 0 1 215px;
+  width: auto;
+  min-width: min(160px, 100%);
+  min-height: 35px;
+  padding: .3rem .55rem;
+  font-size: .78rem;
+  border-radius: 8px;
+}
+
+.rv-kb-status {
+  color: var(--muted);
+  font-size: .73rem;
+  line-height: 1.4;
+}
+
+.rv-keys {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: .32rem;
+  direction: rtl;
+}
+
+.rv-keys-extra {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  margin-top: .55rem;
+}
+
+.rv-keys .arabic-key {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .16rem;
+  min-width: 0;
+  min-height: 49px;
+  padding: .25rem .1rem .2rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  box-shadow: 0 1px 0 var(--border-strong);
+}
+
+.rv-keys .arabic-key-letter {
+  font-family: "Noto Sans Arabic", "Segoe UI", Arial, sans-serif;
+  font-size: 1.24rem;
+  line-height: 1.35;
+  direction: rtl;
+}
+
+.rv-keys .arabic-key-hint {
+  color: var(--muted);
+  font-size: .66rem;
+  font-weight: 650;
+  line-height: 1.15;
+  direction: ltr;
+}
+
+.rv-keys .arabic-key-hint:empty {
+  display: none;
+}
+
+.rv-keys .arabic-key:hover:not(:disabled),
+.rv-keys .arabic-key.is-pressed:not(:disabled) {
+  border-color: var(--gold);
+  background: var(--gold-tint);
+  color: var(--gold);
+}
+
+.rv-keys .arabic-key:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+.rv-keys .arabic-key:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.rv-keys .arabic-key:disabled {
+  cursor: not-allowed;
+}
+
+.rv-more summary {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  min-height: 30px;
+  color: var(--muted);
+  font-size: .77rem;
+  font-weight: 650;
+  cursor: pointer;
+  list-style: none;
+}
+
+.rv-more summary::-webkit-details-marker {
+  display: none;
+}
+
+.rv-more summary::before {
+  content: "+";
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--gold);
+}
+
+.rv-more[open] summary::before {
+  content: "−";
+}
+
+.rv-kb-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: .4rem;
+}
+
+.rv-kb-footer .btn {
+  min-height: 37px;
+  padding: .35rem .2rem;
+  font-size: .77rem;
+}
+
+.rv-kb-feedback {
+  color: var(--danger);
+  font-size: .78rem;
+  font-weight: 600;
+}
+
+.rv-kb-feedback:empty {
+  display: none;
+}
+
+.rv-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Progress and secondary actions are deliberately below the quiz. */
+.rv-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: stretch;
+}
+
+.rv-panel {
+  display: grid;
+  align-content: start;
+  gap: .65rem;
+  padding: 1rem 1.15rem;
+}
+
+.rv-panel h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.rv-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .5rem;
+}
+
+.rv-stat {
+  display: grid;
+  gap: .25rem;
+  min-width: 0;
+  padding: .65rem .55rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.rv-stat span {
+  font-size: .7rem;
+  color: var(--muted);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.rv-stat strong {
+  font-size: 1.35rem;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.rv-stat-memorized strong {
+  color: var(--ok);
+}
+
+.rv-stat-forgotten strong {
+  color: var(--warn);
+}
+
+.rv-stat-points strong {
+  color: var(--gold);
+}
+
+.rv-tools>p {
+  font-size: .76rem;
+}
+
+.rv-tool-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+}
+
+.rv-tool-actions .btn {
+  min-height: 40px;
+  padding: .45rem .55rem;
+  font-size: .76rem;
+}
+
+.rv-nearest {
+  display: grid;
+  justify-items: start;
+  gap: .5rem;
+  padding: .65rem;
+  border: 1px solid var(--quran-border);
+  border-radius: 9px;
+  background: var(--gold-tint);
+  font-size: .82rem;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 790px) {
+  .rv-form {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "question" "keyboard" "submit";
+  }
+
+  .rv-stage {
+    padding: .85rem 1rem;
+  }
+
+  .rv-ayah {
+    min-height: 75px;
+  }
+}
+
+/* These queries measure the keyboard, not the browser viewport. */
+@container (max-width: 400px) {
+  .rv-keys {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .rv-keys-extra {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 260px) {
+  .rv-keys {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .rv-keys-extra {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .rv-kb-bar select {
+    flex: 1 1 100%;
+  }
+}
+
+@media (max-width: 1100px) {
+  .rv-bottom {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .rv-head {
+    display: grid;
+    gap: .7rem;
+  }
+
+  .rv-mastery {
+    width: 100%;
+  }
+
+  .rv-schedule {
+    padding: .8rem;
+    gap: .5rem;
+  }
+
+  .rv-schedule-item {
+    gap: .4rem;
+  }
+
+  .rv-schedule-item+.rv-schedule-item {
+    padding-inline-start: .5rem;
+  }
+
+  .rv-status-icon {
+    display: none;
+  }
+
+  .rv-schedule-copy {
+    grid-template-columns: minmax(0, 1fr);
+    gap: .2rem;
+  }
+
+  .rv-quiz {
+    padding: .85rem;
+    gap: .75rem;
+  }
+
+  .rv-keyboard {
+    padding: .65rem;
+  }
+
+  .rv-keys .arabic-key {
+    min-height: 45px;
+  }
+
+  .rv-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .rv-enter-hint {
+    display: none;
+  }
+}
+
+@media (max-width: 360px) {
+  .rv-schedule {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rv-schedule-item+.rv-schedule-item {
+    padding: .55rem 0 0;
+    border-inline-start: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .rv-schedule-copy {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .rv-tool-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Live global Undo target, kept visually secondary to the quiz. */
+.undo-preview {
+  display: grid;
+  gap: .25rem;
+  min-width: 0;
+  padding: .75rem .85rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.undo-preview .undo-caption {
+  font-size: .68rem;
+  color: var(--muted);
+  font-weight: 650;
+}
+
+.undo-preview strong {
+  font-size: .88rem;
+  overflow-wrap: anywhere;
+}
+
+.undo-preview .small {
+  font-size: .74rem;
+}

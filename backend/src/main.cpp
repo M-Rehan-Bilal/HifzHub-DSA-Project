@@ -233,9 +233,16 @@ namespace
                 return error(res, StatusCode::NotFound_404, "Ayah not found.");
 
             const auto &progress = state.users[*user].progress;
-            auto is_gap = [&](const SyllabusNode *node) {
-                return node->kind == SyllabusNode::AYAH &&
-                       progress[node->ayah_id].status != STATUS_MEMORIZED;
+            // Remember the nearest unlearned ayah, but prefer forgotten ayat.
+            const SyllabusNode *fallback = nullptr;
+            int fallback_distance = 0;
+            auto send_gap = [&](const SyllabusNode *node, int distance) {
+                send_json(res, StatusCode::OK_200,
+                          "{\"id\":" + std::to_string(node->ayah_id) +
+                              ",\"surah\":" + std::to_string(node->parent->number) +
+                              ",\"ayah\":" + std::to_string(node->number) +
+                              ",\"status\":" + json::quote(status_name(progress[node->ayah_id].status)) +
+                              ",\"distance\":" + std::to_string(distance) + "}");
             };
 
             const SyllabusNode *start = state.syllabus.ayah(static_cast<uint16_t>(from));
@@ -250,14 +257,16 @@ namespace
                 const int distance = queue.front().second;
                 queue.pop();
 
-                if (is_gap(node))
+                if (node->kind == SyllabusNode::AYAH)
                 {
-                    return send_json(res, StatusCode::OK_200,
-                                     "{\"id\":" + std::to_string(node->ayah_id) +
-                                         ",\"surah\":" + std::to_string(node->parent->number) +
-                                         ",\"ayah\":" + std::to_string(node->number) +
-                                         ",\"status\":" + json::quote(status_name(progress[node->ayah_id].status)) +
-                                         ",\"distance\":" + std::to_string(distance) + "}");
+                    const auto status = progress[node->ayah_id].status;
+                    if (status == STATUS_FORGOTTEN)
+                        return send_gap(node, distance);
+                    if (status == STATUS_NOT_MEMORIZED && !fallback)
+                    {
+                        fallback = node;
+                        fallback_distance = distance;
+                    }
                 }
 
                 auto visit = [&](const SyllabusNode *next) {
@@ -270,6 +279,8 @@ namespace
                     visit(child);
             }
 
+            if (fallback)
+                return send_gap(fallback, fallback_distance);
             return error(res, StatusCode::NotFound_404, "Every ayah is memorized."); });
 
         // Post-order DFS over one Surah's ayat, counting the memorized ones.
@@ -679,10 +690,44 @@ namespace
                 return error(res, StatusCode::BadRequest_400, "Type the missing word first.");
             dispatch(state, mutation, res); });
 
+        // Preview the same valid stack top used by the mutation worker.
+        server.Get("/undo", [&](const Request &req, Response &res)
+                   {
+            std::unique_lock<std::shared_mutex> lock(state.mutex);
+            const auto id = require_student(state, req, res);
+            if (!id) return;
+            const auto *entry = latest_undo(state.users[*id], state.runtime[*id]);
+            std::string body = "{\"entry\":";
+            if (!entry) body += "null";
+            else
+            {
+                const auto &ayah = state.ayahs[entry->ayah_id];
+                body += "{\"ayah_id\":" + std::to_string(entry->ayah_id) +
+                        ",\"surah\":" + std::to_string(ayah.surah_num) +
+                        ",\"ayah_number\":" + std::to_string(ayah.ayah_num) +
+                        ",\"version\":" + json::quote(std::to_string(entry->progress_version)) +
+                        ",\"previous_status\":" + json::quote(status_name(entry->before.status)) +
+                        ",\"points_awarded\":" + std::to_string(entry->points_awarded) + "}";
+            }
+            body += ",\"maintenance\":" + std::string(state.config.system_lock_mode == ConfigFlag::Enabled ? "true" : "false") +
+                    ",\"storage_unavailable\":" + std::string(state.storage_failed ? "true" : "false") + "}";
+            res.set_header("Cache-Control", "no-store");
+            send_json(res, StatusCode::OK_200, body); });
+
         server.Post("/undo", [&](const Request &req, Response &res)
                     {
             MutationRequest mutation(MutationType::Undo);
             mutation.token = bearer_token(req);
+            const int ayah = parse_number(req.get_param_value("ayah_id"));
+            const int surah = req.has_param("surah") ? parse_number(req.get_param_value("surah")) : 0;
+            mutation.undo_target_valid = ayah >= 0 && ayah < static_cast<int>(state.ayahs.size()) &&
+                (surah == 0 || (surah >= JUZ_AMMA_FIRST_SURAH && surah <= JUZ_AMMA_LAST_SURAH)) &&
+                parse_u64(req.get_param_value("version"), mutation.undo_version);
+            if (mutation.undo_target_valid)
+            {
+                mutation.ayah_id = static_cast<uint16_t>(ayah);
+                mutation.surah = static_cast<uint16_t>(surah);
+            }
             dispatch(state, mutation, res); });
     }
 

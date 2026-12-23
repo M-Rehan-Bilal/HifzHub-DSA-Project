@@ -68,6 +68,10 @@ let searchSeq = 0;
 let searchTimer;
 let availabilityTimer;
 let quizOperation = null;
+let memorizationOperation = null;
+let undoPreview = null, undoStatus = "loading", undoSeq = 0;
+let undoController = null, undoTimer = null;
+let gapGeneration = 0;
 let progressSeq = 0, readinessGeneration = 0, readinessTimer = null, readinessController = null;
 const READINESS_REFRESH_MS = 10000;
 let historySeq = 0, surahSeq = 0;
@@ -211,15 +215,17 @@ function surahName(number) {
   return state.surahs.find(surah => surah.number === number)?.name ?? `Surah ${number}`;
 }
 
-// Shows the blank as "____" in gold, so the masked text reads like a fill-in.
+// Use a visible answer slot; screen readers announce the missing word.
 function renderMasked(container, text) {
   const parts = text.split("____");
   const nodes = [];
   parts.forEach((part, index) => {
-    if (index > 0) nodes.push(h("span", { class: "blank" }, "____"));
+    if (index > 0) nodes.push(h("span", { class: "blank", "aria-hidden": "true" }), h("span", { class: "rv-sr-only" }, "missing word"));
     nodes.push(part);
   });
   container.replaceChildren(...nodes);
+  $("rv-task-copy").textContent = parts.length > 1 && parts.every(part => !part.trim())
+    ? "Recall the entire ayah. It contains just one word." : "Recall the missing word in this ayah.";
 }
 
 function askConfirm({ title, text, label = "Confirm", danger = false }) {
@@ -375,8 +381,11 @@ function endSession(message = "", kind = "") {
   clearTimeout(searchTimer);
   leaderboardSignature = null;
   quizOperation = null;
+  memorizationOperation = null;
+  syncMemorizationButtons();
   setQuizBusy(false);
   state.session = null;
+  stopUndoPolling();
   state.quiz = null;
   state.surah = null;
   state.tab = null;
@@ -408,12 +417,16 @@ function clearPanels() {
   $("journey-progress").value = 0;
   $("journey-percent").textContent = "—";
   $("journey-copy").textContent = "Loading your progress…";
-  $("nearest-result").hidden = true;
+  invalidateGap();
+  setNotice($("surah-action-message"));
+  setNotice($("revision-undo-message"));
   $("revision-due-count").textContent = "—";
   $("revision-next-time").textContent = "Checking schedule…";
   $("revision-allowance").textContent = "—";
   $("revision-window").textContent = "Checking allowance…";
   $("revision-availability").textContent = "";
+  $("rv-empty-title").textContent = "Ready to revise?";
+  $("rv-empty-copy").textContent = "Open your next due ayah and recall the missing word.";
   $("revision-correction").hidden = true;
   $("revision-correct-word").textContent = "";
   $("from-input").value = "";
@@ -465,7 +478,10 @@ function showTab(name, { focusHeading = false } = {}) {
   if (focusHeading) {
     document.querySelector(`[data-panel="${tab}"] h2`)?.focus({ preventScroll: true });
   }
-  if (changed) loadTab(tab);
+  if (changed) {
+    startUndoPolling();
+    loadTab(tab);
+  }
 }
 
 function loadTab(tab) {
@@ -476,8 +492,9 @@ function loadTab(tab) {
   }
   const loaders = {
     surahs: async () => {
+      const previous = state.surah;
       await loadSurahList(searchInput.value);
-      if (state.surah) await refreshSurah();
+      if (previous && state.surah === previous) await refreshSurah();
     },
     snapshots: loadSnapshots,
     progress: async () => {
@@ -567,6 +584,20 @@ function renderReadiness(data) {
     ? `Resets ${relativeFromNow(data.window_reset_at * 1000)} · ${dateTime(data.window_reset_at * 1000)}` : "New window starts with your next answer";
   $("revision-availability").textContent = !ready ? "" : data.maintenance_mode
     ? "Maintenance mode: revisions are paused." : data.submissions_left === 0 ? "Answer limit reached. Wait for the window to reset." : "";
+  // A helpful idle state, without replacing an in-progress question or answer.
+  let title = "Ready to revise?", copy = "Open your next due ayah and recall the missing word.";
+  if (ready && data.maintenance_mode) {
+    title = "Revisions are paused"; copy = "You can still browse your learning progress during maintenance.";
+  } else if (ready && data.submissions_left === 0) {
+    title = "Answer limit reached"; copy = "You can revise again when your allowance resets.";
+  } else if (ready && data.due_now === 0) {
+    title = data.next_due_minutes ? "You're up to date" : "Start with a Surah";
+    copy = data.next_due_minutes ? "Your next revision time is shown above." : "Memorize an ayah in the Surahs library to start your revision schedule.";
+  } else if (ready && data.due_now > 0) {
+    title = `${data.due_now} revision${data.due_now === 1 ? "" : "s"} ready`;
+  }
+  $("rv-empty-title").textContent = title;
+  $("rv-empty-copy").textContent = copy;
 }
 function stopReadiness() {
   ++readinessGeneration;
@@ -602,8 +633,10 @@ function startReadiness() {
 }
 
 async function refreshAll() {
+  invalidateGap();
   await refreshProgress();
   if (state.surah) await refreshSurah();
+  if (!memorizationOperation) await refreshUndo(true);
 }
 
 /* ==========================================================================
@@ -727,8 +760,8 @@ try {
 function syncArabicMapping() {
   const mode = arabicMapMode.value;
   $("arabic-map-status").textContent = mode === "phonetic"
-    ? "a → ا · b → ب · t → ت. Every letter uses one key; no Shift needed."
-    : mode === "standard" ? "Standard unshifted Arabic 101 letter positions."
+    ? "Match the small key labels as you type. No Shift needed."
+    : mode === "standard" ? "Standard Arabic 101 letter positions. Follow the key labels."
       : "Mapping off. Type with your native Arabic keyboard or click the letters.";
   renderArabicKeys();
 }
@@ -757,6 +790,12 @@ quizInput.addEventListener("keydown", event => {
   }
   event.preventDefault();
   replaceQuizSelection(letter);
+  const button = Array.from(arabicKeyboard.querySelectorAll(".arabic-key"))
+    .find(keyButton => keyButton.querySelector(".arabic-key-letter").textContent === letter);
+  if (button) {
+    button.classList.add("is-pressed");
+    setTimeout(() => button.classList.remove("is-pressed"), 150);
+  }
 });
 quizInput.addEventListener("input", () => {
   if (quizInputValidationError) {
@@ -769,7 +808,9 @@ quizInput.addEventListener("input", () => {
 
 function closeQuiz() {
   state.quiz = null;
-  $("next-revision-btn").textContent = "Get next revision";
+  $("rv-empty").hidden = false;
+  $("rv-session-label").textContent = "Ready when you are";
+  $("rv-quiz-description").textContent = "Your earliest due ayah comes first.";
   quizForm.hidden = true;
   $("quiz-context").textContent = "";
   $("arabic-more").open = false;
@@ -796,7 +837,10 @@ async function runQuiz(action) {
   try {
     await action(session.token, current);
   } catch (error) {
-    if (current()) fail(error, quizMessage);
+    if (current()) {
+      fail(error, quizMessage);
+      if (state.session === session && state.tab === "revise") quizMessage.scrollIntoView({ block: "nearest" });
+    }
   } finally {
     if (quizOperation === operation) {
       quizOperation = null;
@@ -821,7 +865,9 @@ $("next-revision-btn").addEventListener("click", () => runQuiz(async (token, cur
   closeQuiz();
   $("revision-correction").hidden = true;
   $("revision-correct-word").textContent = "";
-  $("next-revision-btn").textContent = "Continue current revision";
+  $("rv-empty").hidden = true;
+  $("rv-session-label").textContent = "Revision in progress";
+  $("rv-quiz-description").textContent = "Fill in the blank to complete this revision.";
   state.quiz = { id: revision.id, quizId: revision.quiz_id, surah: revision.surah, ayahNumber: revision.ayah_number };
   renderMasked($("quiz-text"), revision.masked_text);
   quizForm.hidden = false;
@@ -833,7 +879,10 @@ $("next-revision-btn").addEventListener("click", () => runQuiz(async (token, cur
       // Bring the entire question into view, rather than jumping to the input
       // and leaving the ayah above the viewport. Avoid mobile keyboard pop-up.
       if (matchMedia("(pointer: fine)").matches) quizInput.focus({ preventScroll: true });
-      quizForm.scrollIntoView({ block: "start", behavior: "auto" });
+      const card = quizForm.closest(".rv-quiz");
+      const rect = card.getBoundingClientRect();
+      if (rect.top < 0 || quizInput.getBoundingClientRect().bottom > window.innerHeight)
+        card.scrollIntoView({ block: "start", behavior: "auto" });
     }
   });
 }));
@@ -871,6 +920,7 @@ quizForm.addEventListener("submit", event => {
         form: { answer, quiz_id: quiz.quizId },
       });
       if (!current()) return;
+      state.lastAyahId = quiz.id;
       closeQuiz();
       $("revision-correction").hidden = result.correct || !result.expected_word;
       $("revision-correct-word").textContent = result.expected_word || "";
@@ -882,6 +932,7 @@ quizForm.addEventListener("submit", event => {
         `${result.message}${due} ${remaining} quiz answer${remaining === 1 ? "" : "s"} left in this window.`,
         result.correct ? "success" : "error",
       );
+      if (state.tab === "revise") quizMessage.scrollIntoView({ block: "nearest", behavior: "auto" });
       await refreshAll();
     } catch (error) {
       if (!current()) return;
@@ -892,43 +943,186 @@ quizForm.addEventListener("submit", event => {
   });
 });
 
-$("undo-btn").addEventListener("click", event => run(event.currentTarget, async () => {
+// One global LIFO stack. The Surahs button may undo its top only in that Surah.
+function syncMemorizationButtons() {
+  const busy = Boolean(memorizationOperation);
+  for (const button of $$(".ayah-memorize")) button.disabled = busy;
+  const entry = undoPreview?.entry;
+  const match = entry && state.surah?.number === entry.surah;
+  const blocked = undoPreview?.maintenance || undoPreview?.storage_unavailable;
+  const available = Boolean(state.session && entry && undoStatus === "ready" && !blocked && !busy);
+  $("undo-btn").disabled = !available;
+  $("surah-undo-btn").disabled = !available || !match;
+  const open = $("surah-undo-open");
+  open.hidden = !entry || Boolean(match) || undoStatus !== "ready";
+  open.disabled = busy;
+  if (entry && !match) open.textContent = `Open ${surahName(entry.surah)} →`;
+  const name = entry ? `${surahName(entry.surah)} · Ayah ${entry.ayah_number}` :
+    undoStatus === "loading" ? "Checking availability…" : undoStatus === "error" ? "Undo availability could not be checked" : "No memorization to undo";
+  const effect = entry ? `Returns to ${entry.previous_status} · −${entry.points_awarded} points` : "Only unchanged memorization actions can be undone.";
+  const reason = undoPreview?.maintenance ? "Undo is paused during maintenance." : undoPreview?.storage_unavailable ? "Undo is unavailable until storage is recovered." : "";
+  const set = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
+  set("revision-undo-name", name);
+  set("revision-undo-effect", reason || effect);
+  set("surah-undo-name", entry ? name : "");
+  set("surah-undo-hint", reason || (entry ? (match ? "Latest memorization in this Surah" : "Latest memorization is in another Surah") : name));
+  set("surah-undo-effect", entry ? effect : "Only the latest eligible memorization can be undone.");
+}
+
+function clearUndoPreview() {
+  ++undoSeq;
+  undoController?.abort();
+  undoController = null;
+  undoPreview = null;
+  undoStatus = "loading";
+  syncMemorizationButtons();
+}
+
+async function refreshUndo(clear = false) {
+  if (clear) clearUndoPreview();
   const session = state.session;
-  const result = await api("/undo", { method: "POST", token: session.token });
-  if (state.session !== session) return;
-  if (state.quiz?.id === result.ayah_id) {
-    closeQuiz();
-    setNotice(quizMessage, "That revision changed. Get the next revision again.");
+  if (!session || memorizationOperation || undoController || document.hidden || !["revise", "surahs"].includes(state.tab)) return;
+  const seq = ++undoSeq;
+  const controller = new AbortController();
+  undoController = controller;
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const data = await api("/undo", { token: session.token, signal: controller.signal });
+    if (state.session !== session || seq !== undoSeq) return;
+    if (!Object.hasOwn(data, "entry")) throw new Error("Update the backend to use Undo.");
+    undoPreview = data;
+    undoStatus = "ready";
+  } catch (error) {
+    if (state.session !== session || seq !== undoSeq) return;
+    undoPreview = null;
+    undoStatus = "error";
+    if (error.status === 401) fail(error);
+  } finally {
+    clearTimeout(timeout);
+    if (undoController === controller) undoController = null;
+    if (state.session === session && seq === undoSeq) syncMemorizationButtons();
   }
-  setNotice(appMessage, "Last change undone.", "success");
-  await refreshAll();
-}));
+}
+
+function stopUndoPolling() {
+  clearInterval(undoTimer);
+  undoTimer = null;
+  clearUndoPreview();
+}
+
+function startUndoPolling() {
+  stopUndoPolling();
+  if (!state.session || document.hidden || !["revise", "surahs"].includes(state.tab)) return;
+  void refreshUndo();
+  undoTimer = setInterval(() => void refreshUndo(), 5000);
+}
+
+async function runMemorization(action, target) {
+  if (!state.session || memorizationOperation) return;
+  const session = state.session;
+  const operation = {};
+  memorizationOperation = operation;
+  clearUndoPreview();
+  try {
+    await action(session);
+  } catch (error) {
+    if (state.session === session) fail(error, target);
+  } finally {
+    if (memorizationOperation === operation) {
+      memorizationOperation = null;
+      await refreshUndo(true);
+      syncMemorizationButtons();
+    }
+  }
+}
+
+async function refreshAfterMemorization(session, target, message) {
+  try {
+    await refreshAll();
+    return true;
+  } catch (error) {
+    if (state.session === session) {
+      if (error.status === 401) fail(error, target);
+      else setNotice(target, `${message} Refresh the page to reload progress.`, "success");
+    }
+    return false;
+  }
+}
+
+async function undoMemorization(target, surah = 0) {
+  const entry = undoPreview?.entry;
+  if (!entry || undoStatus !== "ready" || undoPreview.maintenance || undoPreview.storage_unavailable || (surah && entry.surah !== surah)) return;
+  await runMemorization(async session => {
+    setNotice($("surah-action-message"));
+    setNotice($("revision-undo-message"));
+    setNotice(target, "Undoing memorization…");
+    const result = await api("/undo", {
+      method: "POST", token: session.token,
+      form: { ayah_id: entry.ayah_id, version: entry.version, surah }
+    });
+    if (state.session !== session) return;
+    if (state.quiz?.id === result.ayah_id) {
+      closeQuiz();
+      setNotice(quizMessage, "That revision changed. Get the next revision again.");
+    }
+    state.lastAyahId = result.ayah_id;
+    const message = `Undone: ${ayahName(result.ayah_id)}. Previous status restored and memorization reward removed.`;
+    setNotice(target, message, "success");
+    await refreshAfterMemorization(session, target, message);
+  }, target);
+}
+
+$("undo-btn").addEventListener("click", () => undoMemorization($("revision-undo-message")));
+$("surah-undo-btn").addEventListener("click", () => {
+  if (state.surah) undoMemorization($("surah-action-message"), state.surah.number);
+});
+$("surah-undo-open").addEventListener("click", () => {
+  const entry = undoPreview?.entry;
+  if (entry) run(null, () => openSurah({ number: entry.surah, name: surahName(entry.surah) }, entry.ayah_id));
+});
+
+function invalidateGap() {
+  ++gapGeneration;
+  $("nearest-result").hidden = true;
+  $("nearest-result").replaceChildren();
+}
 
 $("nearest-btn").addEventListener("click", event => run(event.currentTarget, async () => {
   const session = state.session;
-  const result = await api("/ayahs/nearest", {
-    token: session.token,
-    query: { from: state.lastAyahId },
-  });
-  if (state.session !== session) return;
-  state.lastAyahId = result.id;
-
-  const target = { number: result.surah, name: surahName(result.surah) };
+  invalidateGap();
+  const generation = gapGeneration;
+  const current = () => state.session === session && generation === gapGeneration;
   const box = $("nearest-result");
-  box.hidden = false;
-  box.replaceChildren(
-    h("p", {}, `Nearest gap: ${target.name}, ayah ${result.ayah} · ${result.status}`),
-    h("div", { class: "btn-row" },
+  try {
+    const result = await api("/ayahs/nearest", {
+      token: session.token,
+      query: { from: state.lastAyahId },
+    });
+    if (!current()) return;
+    const target = { number: result.surah, name: surahName(result.surah) };
+    const forgotten = result.status === "Forgotten";
+    box.hidden = false;
+    box.replaceChildren(
+      h("strong", {}, forgotten ? "Relearn a forgotten ayah" : "Learn your next ayah"),
+      h("p", {}, `${target.name} · Ayah ${result.ayah}`),
+      statusBadge(result.status),
       h("button", {
-        class: "btn btn-ghost btn-sm",
-        type: "button",
+        class: "btn btn-ghost btn-sm", type: "button",
         onclick: () => run(null, async () => {
+          if (!current()) return;
           showTab("surahs");
-          await openSurah(target);
-          focusAyah(result.id);
+          await openSurah(target, result.id);
         }),
-      }, "Open Surah")),
-  );
+      }, "Open ayah →"));
+  } catch (error) {
+    if (!current()) return;
+    if (error.status === 404) {
+      box.hidden = false;
+      box.replaceChildren(h("p", {}, "All ayat are memorized. Keep up with your scheduled revisions."));
+    } else {
+      throw error;
+    }
+  }
 }));
 
 /* ==========================================================================
@@ -998,10 +1192,12 @@ searchInput.addEventListener("keydown", event => {
 
 $("search-clear").addEventListener("click", clearSearch);
 
-async function openSurah(surah) {
+async function openSurah(surah, ayahId = null) {
   const session = state.session;
   if (!session) return;
   state.surah = surah;
+  setNotice($("surah-action-message"));
+  void refreshUndo(true);
   $("reset-surah-btn").disabled = true;
   $("reset-eligibility").textContent = "Checking revision cycle…";
   for (const chip of $$(".surah-chip")) {
@@ -1012,6 +1208,10 @@ async function openSurah(surah) {
   $("surah-meta").textContent = `Surah ${surah.number}`;
   await refreshSurah();
   if (state.session !== session || state.surah !== surah || state.tab !== "surahs") return;
+  if (ayahId !== null) {
+    focusAyah(ayahId);
+    return;
+  }
   $("surah-heading").focus({ preventScroll: true });
   $("surah-detail").scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
 }
@@ -1064,8 +1264,11 @@ $("reset-surah-btn").addEventListener("click", async () => {
         closeQuiz();
         setNotice(quizMessage, "The Surah was restarted. Get the next revision again.");
       }
+      invalidateGap();
+      setNotice($("surah-action-message"));
       setNotice(appMessage, `Restarted ${result.reset} ayat in ${surah.name}. Earned points retained.`, "success");
       await refreshProgress();
+      await refreshUndo(true);
     });
   } finally {
     resetInProgress = false;
@@ -1080,6 +1283,7 @@ function renderAyahs(ayahs) {
     return;
   }
   list.replaceChildren(...ayahs.map(ayahCard));
+  syncMemorizationButtons();
 }
 
 function ayahCard(ayah) {
@@ -1097,13 +1301,13 @@ function ayahCard(ayah) {
     h("div", { class: "ayah-foot" },
       h("span", { class: "muted small" }, dueText(ayah)),
       memorized ? null : h("button", {
-        class: "btn btn-primary btn-sm",
+        class: "btn btn-primary btn-sm ayah-memorize",
         type: "button",
         "aria-label": `Mark ayah ${ayah.ayah_number} as memorized`,
         onclick: event => markMemorized(ayah, event.currentTarget),
       }, ayah.status === "Forgotten" ? "Memorize again" : "Mark as Memorized")));
 
-  card.addEventListener("focus", () => { state.lastAyahId = ayah.id; });
+  card.addEventListener("focusin", () => { state.lastAyahId = ayah.id; });
   if (!memorized) {
     card.addEventListener("keydown", event => {
       if (event.key === "Enter" && event.target === card) {
@@ -1116,23 +1320,25 @@ function ayahCard(ayah) {
 }
 
 async function markMemorized(ayah, control) {
-  await run(control, async () => {
-    const session = state.session;
+  if (control?.disabled) return;
+  const target = $("surah-action-message");
+  await runMemorization(async session => {
+    setNotice($("revision-undo-message"));
+    setNotice(target, "Saving memorization…");
     const result = await api(`/ayahs/${ayah.id}/memorize`, { method: "POST", token: session.token });
     if (state.session !== session) return;
     state.lastAyahId = ayah.id;
-    setNotice(
-      appMessage,
-      `Ayah ${ayah.ayah_number} is memorized. Next revision ${relativeFromNow(result.due_minutes * 60_000)}.`,
-      "success",
-    );
-    await refreshAll();
-    if (state.session === session && state.tab === "surahs") focusAyah(ayah.id);
-  });
+    const message = `${ayahName(ayah.id)} memorized. Next revision ${relativeFromNow(result.due_minutes * 60_000)}. Check Undo above to reverse this memorization.`;
+    setNotice(target, message, "success");
+    if (await refreshAfterMemorization(session, target, message) && state.session === session && state.tab === "surahs") focusAyah(ayah.id);
+  }, target);
 }
 
 function focusAyah(id) {
-  document.querySelector(`.ayah[data-ayah="${id}"]`)?.focus();
+  const card = document.querySelector(`.ayah[data-ayah="${id}"]`);
+  if (!card) return;
+  card.focus({ preventScroll: true });
+  card.scrollIntoView({ block: "nearest", behavior: "auto" });
 }
 
 /* ==========================================================================
@@ -1235,6 +1441,8 @@ async function loadSnapshots() {
           $("revision-correction").hidden = true;
           $("revision-correct-word").textContent = "";
           setNotice(quizMessage);
+          setNotice($("surah-action-message"));
+          setNotice($("revision-undo-message"));
           setNotice($("snapshot-message"), `Snapshot #${s.snapshot_id} restored.`, "success");
           await refreshAll();
           await loadSnapshots();
@@ -1327,9 +1535,12 @@ async function pollLeaderboard(generation, session) {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) { stopLeaderboard(); stopReadiness(); }
-  else if (leaderboardActive()) startLeaderboard();
-  else if (state.tab === "revise") startReadiness();
+  if (document.hidden) { stopLeaderboard(); stopReadiness(); stopUndoPolling(); }
+  else {
+    startUndoPolling();
+    if (leaderboardActive()) startLeaderboard();
+    else if (state.tab === "revise") startReadiness();
+  }
 });
 
 /* ==========================================================================

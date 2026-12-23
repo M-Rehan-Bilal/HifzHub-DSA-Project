@@ -123,13 +123,6 @@ struct HistoryRecord
     uint32_t interval_minutes; // Previously reserved, zero in legacy records.
 };
 
-struct HistoryIndexRecord
-{
-    uint32_t student_id;
-    uint64_t first_offset;
-    uint32_t record_count;
-};
-
 struct SnapshotIndexRecord
 {
     uint32_t snapshot_id;
@@ -187,7 +180,6 @@ static_assert(sizeof(AyahProgress) == 8);
 static_assert(sizeof(UserHeader) == 96);
 static_assert(sizeof(UserDiskRecord) == 96 + JUZ_AMMA_COUNT * 8);
 static_assert(sizeof(HistoryRecord) == 24);
-static_assert(sizeof(HistoryIndexRecord) == 16);
 static_assert(sizeof(SnapshotIndexRecord) == 28);
 static_assert(sizeof(SystemConfig) == 48);
 static_assert(sizeof(SnapshotPayload) == 4516);
