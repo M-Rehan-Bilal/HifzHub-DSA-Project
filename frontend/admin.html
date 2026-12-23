@@ -103,7 +103,12 @@
                         class="admin-nav-btn" data-section="system" type="button"><svg aria-hidden="true"
                             class="nav-icon" viewbox="0 0 24 24">
                             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 12l2 2 4-4"></path>
-                        </svg><span>System access</span><span class="nav-change" hidden=""></span></button></nav>
+                        </svg><span>System access</span><span class="nav-change" hidden=""></span></button><button
+                        class="admin-nav-btn" data-section="snapshots" type="button"><svg aria-hidden="true"
+                            class="nav-icon" viewBox="0 0 24 24">
+                            <rect x="3" y="4" width="18" height="5" rx="1" />
+                            <path d="M5 9v11h14V9M9 13h6" />
+                        </svg><span>Snapshots</span><span class="nav-change" hidden=""></span></button></nav>
                 <div class="admin-sidebar-note"><strong>Configuration</strong>
                     <p class="muted small">Saved rules are applied by the server. Existing due dates are not
                         recalculated.</p>
@@ -209,6 +214,14 @@
                                 <span class="stat-sub">Ready for students to answer</span>
                             </div>
                         </div>
+                        <div class="stat stat-rich"><span aria-hidden="true" class="stat-icon"><svg class="ico"
+                                    viewBox="0 0 24 24">
+                                    <rect x="3" y="4" width="18" height="5" rx="1" />
+                                    <path d="M5 9v11h14V9M9 13h6" />
+                                </svg></span>
+                            <div><span class="stat-label">Snapshots saved</span><strong class="stat-value"
+                                    id="stat-snapshots">–</strong><span class="stat-sub">Huffman compressed</span></div>
+                        </div>
                     </section>
                     <div class="overview-grid">
                         <article class="card overview-card">
@@ -256,6 +269,18 @@
                             <div class="overview-row"><span>Minimum delay</span><strong>1 minute</strong></div>
                         </article>
                     </div>
+                </section>
+                <section data-admin-panel="snapshots" hidden>
+                    <article class="card snapshot-intro">
+                        <div>
+                            <h2>Student snapshots</h2>
+                            <p class="muted small">View all saved snapshots and restore an account's learning progress.
+                                Account roles, credentials, history and quiz allowance are never restored.</p>
+                        </div><button class="btn btn-ghost" id="admin-snapshot-refresh" type="button">Refresh
+                            list</button>
+                    </article>
+                    <p id="admin-snapshot-message" class="muted" role="status" aria-live="polite"></p>
+                    <div id="admin-snapshot-list" class="snapshot-grid"></div>
                 </section>
                 <!-- Settings form -->
                 <form class="config-form" id="config-form" novalidate="">

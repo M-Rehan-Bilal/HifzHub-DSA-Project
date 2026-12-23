@@ -14,7 +14,7 @@ const MIN_PASSWORD_BYTES = 8;
 const MAX_PASSWORD_BYTES = 128;
 const MAX_ANSWER_BYTES = 128;
 const MAX_SEARCH_CHARS = 64;
-const PANELS = ["revise", "surahs", "progress", "leaderboard"];
+const PANELS = ["revise", "surahs", "progress", "leaderboard", "snapshots"];
 const EVENT_LABELS = {
   memorize: "Memorized",
   quiz_pass: "Revision passed",
@@ -390,7 +390,7 @@ function clearPanels() {
   for (const id of ["stat-memorized", "stat-forgotten", "stat-not", "stat-points", "stat-accuracy", "stat-attempts"]) {
     $(id).textContent = "–";
   }
-  for (const id of ["recent-list", "history-list", "leaderboard-list", "ayah-list", "surah-grid"]) {
+  for (const id of ["recent-list", "history-list", "leaderboard-list", "ayah-list", "surah-grid", "snapshot-list"]) {
     $(id).replaceChildren();
   }
   $("surah-detail").hidden = true;
@@ -414,6 +414,8 @@ function clearPanels() {
   setNotice(quizMessage);
   setNotice(appMessage);
   setNotice(historyMessage);
+  setNotice($("snapshot-message"));
+  ++snapshotSeq;
 }
 
 $("logout-btn").addEventListener("click", () => {
@@ -433,7 +435,7 @@ function showTab(name, { focusHeading = false } = {}) {
   if (changed && state.tab === "leaderboard") stopLeaderboard();
   if (changed && state.tab === "revise") stopReadiness();
   state.tab = tab;
-  $("student-section-name").textContent = ({ revise: "Revise", surahs: "Surahs", progress: "Progress", leaderboard: "Leaderboard" })[tab];
+  $("student-section-name").textContent = ({ revise: "Revise", surahs: "Surahs", progress: "Progress", leaderboard: "Leaderboard", snapshots: "Snapshots" })[tab];
   if (changed) window.scrollTo({ top: 0, behavior: "auto" });
 
   for (const panel of $$(".panel")) {
@@ -467,6 +469,7 @@ function loadTab(tab) {
       await loadSurahList(searchInput.value);
       if (state.surah) await refreshSurah();
     },
+    snapshots: loadSnapshots,
     progress: async () => {
       await refreshProgress();
       await loadHistory();
@@ -1190,11 +1193,60 @@ function eventTone(event) {
 function renderEvents(list, events, emptyText) {
   list.replaceChildren(...(events.length
     ? events.map(event => h("li", { class: `event ${eventTone(event.event)}`.trim() },
-      h("span", {}, `${EVENT_LABELS[event.event] ?? event.event} · ${ayahName(event.ayah_id)}`),
+      h("span", {}, event.event === "restore" ? "Snapshot restored · All progress" : `${EVENT_LABELS[event.event] ?? event.event} · ${ayahName(event.ayah_id)}`),
       h("time", { class: "muted small", datetime: new Date(event.time * 1000).toISOString() },
         dateTime(event.time * 1000))))
     : [h("li", { class: "muted" }, emptyText)]));
 }
+
+/* ---------- Huffman snapshots ---------- */
+let snapshotSeq = 0;
+async function loadSnapshots() {
+  const session = state.session, seq = ++snapshotSeq;
+  if (!session) return;
+  const { snapshots } = await api("/snapshots", { token: session.token, query: { own: 1 } });
+  if (session !== state.session || seq !== snapshotSeq) return;
+  $("snapshot-list").replaceChildren(...(snapshots.length ? snapshots.map(s => {
+    const savings = Math.round(100 * (1 - s.stored_bytes / s.original_bytes));
+    const restore = h("button", {
+      class: "btn btn-ghost", type: "button", onclick: async () => {
+        if (state.session !== session || $("confirm-dialog").open) return;
+        const confirmed = await askConfirm({
+          title: `Restore snapshot #${s.snapshot_id}?`,
+          text: `Your current progress and points will be replaced by the saved state (${s.memorized} memorized, ${s.points} points). History and used quiz attempts remain.`, label: "Restore snapshot", danger: true
+        });
+        if (!confirmed || state.session !== session) return;
+        await run(restore, async () => {
+          await api(`/snapshots/${s.snapshot_id}/restore`, { method: "POST", token: session.token });
+          if (state.session !== session) return;
+          quizOperation = null;
+          setQuizBusy(false);
+          closeQuiz();
+          $("revision-correction").hidden = true;
+          $("revision-correct-word").textContent = "";
+          setNotice(quizMessage);
+          setNotice($("snapshot-message"), `Snapshot #${s.snapshot_id} restored.`, "success");
+          await refreshAll();
+          await loadSnapshots();
+        }, $("snapshot-message"));
+      }
+    }, "Restore snapshot");
+    return h("article", { class: "card snapshot-card" },
+      h("div", { class: "snapshot-heading" }, h("h3", {}, `Snapshot #${s.snapshot_id}`), h("span", { class: "muted small" }, dateTime(s.timestamp * 1000))),
+      h("div", { class: "snapshot-metrics" }, ...[["Memorized", s.memorized], ["Forgotten", s.forgotten], ["Points", s.points]].map(([label, value]) => h("div", {}, h("span", { class: "muted small" }, label), h("strong", {}, value)))),
+      h("div", { class: "snapshot-storage" }, h("strong", {}, savings >= 0 ? `${savings}% storage saved` : `${-savings}% larger with metadata`),
+        h("p", { class: "muted small" }, `${s.original_bytes.toLocaleString()} B original · ${s.encoded_bytes.toLocaleString()} B encoded bits · ${s.stored_bytes.toLocaleString()} B stored incl. metadata & index`)), restore);
+  }) : [h("article", { class: "card" }, h("h3", {}, "No snapshots yet"), h("p", { class: "muted" }, "Save your current progress to create your first backup."))]));
+}
+$("snapshot-save").addEventListener("click", event => run(event.currentTarget, async () => {
+  const session = state.session;
+  if (!session) return;
+  const result = await api("/snapshots", { method: "POST", token: session.token });
+  if (session !== state.session) return;
+  setNotice($("snapshot-message"), `Snapshot #${result.snapshot_id} saved.`, "success");
+  await loadSnapshots();
+}, $("snapshot-message")));
+$("snapshot-refresh").addEventListener("click", event => run(event.currentTarget, loadSnapshots, $("snapshot-message")));
 
 /* ==========================================================================
    Leaderboard tab

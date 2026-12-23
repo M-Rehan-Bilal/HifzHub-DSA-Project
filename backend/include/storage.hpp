@@ -24,7 +24,18 @@ public:
     // Reads every record from history.log, in the order they were written.
     bool load_history(std::vector<HistoryRecord> &records);
 
+    // Snapshot metadata is rebuilt from the index on startup.
+    const std::vector<SnapshotHeader> &snapshots() const { return snapshots_; }
+    bool save_snapshot(const UserDiskRecord &user, uint64_t timestamp, SnapshotHeader &result);
+    bool load_snapshot(uint32_t snapshot_id, SnapshotPayload &payload) const;
+    bool restore_snapshot(const UserDiskRecord &user, const HistoryRecord &event);
+
 private:
+    struct PendingRestore;
+    bool load_snapshots(std::size_t user_count);
+    bool recover_restore();
+    bool apply_restore(const PendingRestore &pending);
+    std::vector<SnapshotHeader> snapshots_;
     struct PendingProgress;
 
     bool load_config(SystemConfig &config);

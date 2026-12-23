@@ -17,7 +17,9 @@ enum class MutationType
     Answer,
     Undo,
     UpdateConfig,
-    ResetSurah
+    ResetSurah,
+    SaveSnapshot,
+    RestoreSnapshot
 };
 
 struct MutationRequest
@@ -30,6 +32,7 @@ struct MutationRequest
     uint8_t password_salt[PASSWORD_SALT_BYTES]{};
     std::string token;
     uint16_t ayah_id = 0;
+    uint32_t snapshot_id = 0;
     uint16_t surah = 0;  // Surah number, for ResetSurah
     std::string answer;  // typed word, for Answer
     std::string quiz_id; // identifies the exact revision challenge

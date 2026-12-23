@@ -2760,3 +2760,72 @@ select {
     grid-column: 1/-1;
   }
 }
+
+/* Week 15 snapshots */
+.snapshot-intro {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.snapshot-intro>div:first-child {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.snapshot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.snapshot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: .9rem;
+}
+
+.snapshot-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: .9rem;
+}
+
+.snapshot-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem .8rem;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.snapshot-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .5rem;
+}
+
+.snapshot-metrics div {
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+  overflow-wrap: anywhere;
+}
+
+.snapshot-metrics strong {
+  font-size: 1.3rem;
+}
+
+.snapshot-storage {
+  border-top: 1px solid var(--border);
+  padding-top: .7rem;
+  overflow-wrap: anywhere;
+}
+
+.snapshot-card>button {
+  align-self: flex-start;
+  margin-top: auto;
+}

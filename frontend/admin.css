@@ -1659,3 +1659,70 @@
     justify-content: flex-start;
   }
 }
+
+/* Week 15 snapshots */
+.admin-body .stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+}
+
+.snapshot-intro {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
+.snapshot-intro>div {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.snapshot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: .9rem;
+}
+
+.snapshot-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: .8rem;
+  overflow-wrap: anywhere;
+}
+
+.snapshot-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .35rem .8rem;
+}
+
+.snapshot-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .5rem;
+}
+
+.snapshot-metrics div {
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+}
+
+.snapshot-metrics strong {
+  font-size: 1.25rem;
+}
+
+.snapshot-storage {
+  border-top: 1px solid var(--border);
+  padding-top: .7rem;
+}
+
+.snapshot-card>button {
+  align-self: flex-start;
+  margin-top: auto;
+}

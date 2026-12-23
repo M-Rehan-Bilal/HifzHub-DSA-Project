@@ -660,6 +660,58 @@ namespace
             dispatch(state, mutation, res); });
     }
 
+    void snapshot_routes(httplib::Server &server, ServerState &state)
+    {
+        server.Get("/snapshots", [&](const Request &req, Response &res)
+                   {
+            std::shared_lock<std::shared_mutex> lock(state.mutex);
+            const auto id = student_id(state, req);
+            if (!id) return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            const bool admin = state.users[*id].header.is_admin == UserRole::Admin;
+            // Admins can list all snapshots, or filter to their own on the student page.
+            const bool own = req.has_param("own") && req.get_param_value("own") == "1";
+            std::string body = "{\"snapshots\":[";
+            bool first = true;
+            const auto &snapshots = state.storage.snapshots();
+            for (auto it = snapshots.rbegin(); it != snapshots.rend(); ++it)
+            {
+                const auto &s = *it;
+                const auto &entry = s.index;
+                if (entry.student_id != *id && (!admin || own)) continue;
+                if (!first) body += ',';
+                first = false;
+                const uint64_t encoded = (uint64_t(entry.bit_length) + 7) / 8;
+                body += "{\"snapshot_id\":" + std::to_string(entry.snapshot_id) +
+                        ",\"student_id\":" + std::to_string(entry.student_id) +
+                        ",\"username\":" + json::quote(state.users[entry.student_id].header.username) +
+                        ",\"timestamp\":" + std::to_string(entry.timestamp) +
+                        ",\"memorized\":" + std::to_string(s.memorized) +
+                        ",\"forgotten\":" + std::to_string(s.forgotten) +
+                        ",\"points\":" + std::to_string(s.points) +
+                        ",\"original_bytes\":" + std::to_string(s.original_size) +
+                        ",\"encoded_bytes\":" + std::to_string(encoded) +
+                        ",\"stored_bytes\":" + std::to_string(encoded + sizeof(SnapshotHeader) +
+                                      256 * sizeof(uint32_t) + sizeof(SnapshotIndexRecord)) + "}";
+            }
+            send_json(res, StatusCode::OK_200, body + "]}"); });
+
+        server.Post("/snapshots", [&](const Request &req, Response &res)
+                    {
+            MutationRequest mutation(MutationType::SaveSnapshot);
+            mutation.token = bearer_token(req);
+            dispatch(state, mutation, res); });
+
+        server.Post("/snapshots/:id/restore", [&](const Request &req, Response &res)
+                    {
+            uint64_t id = 0;
+            if (!parse_u64(req.path_params.at("id"), id) || id == 0 || id > UINT32_MAX)
+                return error(res, StatusCode::BadRequest_400, "Invalid snapshot ID.");
+            MutationRequest mutation(MutationType::RestoreSnapshot);
+            mutation.token = bearer_token(req);
+            mutation.snapshot_id = static_cast<uint32_t>(id);
+            dispatch(state, mutation, res); });
+    }
+
     void admin_routes(httplib::Server &server, ServerState &state)
     {
         server.Get("/admin/config", [&](const Request &req, Response &res)
@@ -708,6 +760,7 @@ namespace
                 {"memorized", memorized},
                 {"revision_queue", memorized},
                 {"due_now", due_now},
+                {"snapshots", state.storage.snapshots().size()},
             });
 
             send_json(res, StatusCode::OK_200, "{\"config\":" + config + ",\"stats\":" + stats + "}"); });
@@ -945,6 +998,7 @@ int main(int argc, char *argv[])
         navigation_routes(server, state);
         memorization_routes(server, state);
         revision_routes(server, state);
+        snapshot_routes(server, state);
         admin_routes(server, state);
         leaderboard_routes(server, state);
         history_routes(server, state);

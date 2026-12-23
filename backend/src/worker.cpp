@@ -399,6 +399,60 @@ namespace
                         ",\"points\":" + std::to_string(state.users[*id].header.points) + "}");
     }
 
+    void save_snapshot(ServerState &state, MutationRequest &request)
+    {
+        const auto id = session_student(state, request.token);
+        if (!id)
+            return error(request, StatusCode::Unauthorized_401, "Sign in to continue.");
+        SnapshotHeader snapshot{};
+        if (!state.storage.save_snapshot(state.users[*id], now_seconds(), snapshot))
+            return storage_error(state, request);
+        request.status = StatusCode::Created_201;
+        request.response = "{\"snapshot_id\":" + std::to_string(snapshot.index.snapshot_id) + "}";
+    }
+
+    void restore_snapshot(ServerState &state, MutationRequest &request)
+    {
+        const auto id = session_student(state, request.token);
+        if (!id)
+            return error(request, StatusCode::Unauthorized_401, "Sign in to continue.");
+        const auto &snapshots = state.storage.snapshots();
+        if (request.snapshot_id == 0 || request.snapshot_id > snapshots.size())
+            return error(request, StatusCode::NotFound_404, "Snapshot not found.");
+        const uint32_t owner = snapshots[request.snapshot_id - 1].index.student_id;
+        if (*id != owner && state.users[*id].header.is_admin != UserRole::Admin)
+            return error(request, StatusCode::Forbidden_403, "You can only restore your own snapshots.");
+        SnapshotPayload payload{};
+        if (!state.storage.load_snapshot(request.snapshot_id, payload))
+            return error(request, StatusCode::Conflict_409, "Snapshot is damaged or cannot be read. No progress was changed.");
+
+        auto &user = state.users[owner];
+        auto &runtime = state.runtime[owner];
+        UserDiskRecord restored = user; // Keep credentials, identity and current quiz allowance.
+        std::memcpy(restored.progress, payload.progress, sizeof(payload.progress));
+        restored.header.points = payload.points;
+        const HistoryRecord event{now_seconds(), owner, WHOLE_PROGRESS, EVENT_RESTORE,
+                                  HistoryResult::Success, 0, 0};
+        if (!state.storage.restore_snapshot(restored, event))
+            return storage_error(state, request);
+
+        update_rank(state, user.header.username, user.header.points, restored.header.points);
+        user = restored;
+        runtime.revisions = RevisionQueue{};
+        runtime.undo = {};
+        runtime.clear_quiz();
+        for (std::size_t i = 0; i < JUZ_AMMA_COUNT; ++i)
+        {
+            ++runtime.progress_version[i];
+            if (user.progress[i].status == STATUS_MEMORIZED)
+                runtime.revisions.push({user.progress[i].due_minutes, static_cast<uint16_t>(i)});
+        }
+        state.history.insert(event.timestamp, event);
+        remember_event(runtime, event);
+        ok(request, "{\"student_id\":" + std::to_string(owner) +
+                        ",\"points\":" + std::to_string(payload.points) + "}");
+    }
+
     void handle_mutation(ServerState &state, MutationRequest &request)
     {
         std::unique_lock<std::shared_mutex> lock(state.mutex);
@@ -438,6 +492,12 @@ namespace
                 break;
             case MutationType::Undo:
                 undo(state, request);
+                break;
+            case MutationType::SaveSnapshot:
+                save_snapshot(state, request);
+                break;
+            case MutationType::RestoreSnapshot:
+                restore_snapshot(state, request);
                 break;
             case MutationType::ResetSurah:
                 reset_surah(state, request);

@@ -1,4 +1,6 @@
 #include "storage.hpp"
+#include "huffman.hpp"
+#include <openssl/sha.h>
 
 #include <cstring>
 #include <fstream>
@@ -167,8 +169,8 @@ bool BinaryStorage::init(
 
     history.close();
 
-    return recover_progress() &&
-           load_users(users);
+    return recover_progress() && recover_restore() &&
+           load_users(users) && load_snapshots(users.size());
 }
 
 // Load system configuration
@@ -599,4 +601,221 @@ bool BinaryStorage::apply_progress(
            write_count(
                history,
                history_header.record_count + 1);
+}
+// ---- Week 15: Huffman snapshots ------------------------------------------
+namespace
+{
+    constexpr uint64_t FREQ_BYTES = 256 * sizeof(uint32_t);
+    uint64_t snapshot_end(const SnapshotIndexRecord &entry)
+    {
+        return entry.offset + sizeof(SnapshotHeader) + FREQ_BYTES + (uint64_t(entry.bit_length) + 7) / 8;
+    }
+
+    bool valid_snapshot_header(const SnapshotHeader &header, const SnapshotIndexRecord &entry)
+    {
+        return std::memcmp(&header.index, &entry, sizeof(entry)) == 0 &&
+               header.original_size == sizeof(SnapshotPayload) &&
+               entry.bit_length >= sizeof(SnapshotPayload) &&
+               entry.bit_length <= sizeof(SnapshotPayload) * 255u &&
+               unsigned(header.memorized) + header.forgotten <= JUZ_AMMA_COUNT;
+    }
+
+    bool valid_payload(const SnapshotPayload &payload, const SnapshotHeader &header)
+    {
+        unsigned memorized = 0, forgotten = 0;
+        for (const auto &p : payload.progress)
+        {
+            if (p.status > STATUS_FORGOTTEN || p.last_result > RevisionResult::Fail ||
+                (p.status == STATUS_MEMORIZED ? p.due_minutes == 0 : p.due_minutes != 0))
+                return false;
+            memorized += p.status == STATUS_MEMORIZED;
+            forgotten += p.status == STATUS_FORGOTTEN;
+        }
+        return payload.points == header.points && memorized == header.memorized && forgotten == header.forgotten;
+    }
+}
+
+bool BinaryStorage::load_snapshots(std::size_t user_count)
+{
+    const auto data_path = dir_ / "snapshots.bin", index_path = dir_ / "snapshots.idx";
+    // Do not silently recreate one missing half of an existing snapshot store.
+    if (fs::exists(data_path) != fs::exists(index_path))
+        return false;
+    if (!create_file(data_path) || !create_file(index_path))
+        return false;
+    std::ifstream data(data_path, std::ios::binary), index(index_path, std::ios::binary);
+    FileHeader dh{}, ih{};
+    if (!read_header(data, dh) || !read_header(index, ih) ||
+        dh.version != FileVersion::Initial || ih.version != FileVersion::Initial ||
+        ih.record_count > UINT32_MAX || dh.record_count > ih.record_count ||
+        ih.record_count > (fs::file_size(index_path) - sizeof(FileHeader)) / sizeof(SnapshotIndexRecord))
+        return false;
+    const uint64_t file_size = fs::file_size(data_path);
+    uint64_t offset = sizeof(FileHeader);
+    snapshots_.clear();
+    // The index count is the commit marker. Ignore incomplete trailing writes.
+    for (uint64_t i = 0; i < ih.record_count; ++i)
+    {
+        SnapshotIndexRecord entry{};
+        SnapshotHeader header{};
+        if (!read_record(index, entry) || entry.snapshot_id != i + 1 ||
+            entry.student_id >= user_count || entry.offset != offset ||
+            entry.bit_length > sizeof(SnapshotPayload) * 255u || offset > file_size ||
+            snapshot_end(entry) > file_size)
+            return false;
+        data.seekg(static_cast<std::streamoff>(offset));
+        if (!read_record(data, header) || !valid_snapshot_header(header, entry))
+            return false;
+        snapshots_.push_back(header);
+        offset = snapshot_end(entry);
+    }
+    data.close();
+    index.close();
+    fs::resize_file(data_path, offset);
+    fs::resize_file(index_path, sizeof(FileHeader) + ih.record_count * sizeof(SnapshotIndexRecord));
+    std::fstream out(data_path, READ_WRITE);
+    return write_count(out, ih.record_count);
+}
+
+bool BinaryStorage::save_snapshot(const UserDiskRecord &user, uint64_t timestamp, SnapshotHeader &result)
+{
+    if (snapshots_.size() >= UINT32_MAX)
+        return false;
+    SnapshotPayload payload{};
+    std::memcpy(payload.progress, user.progress, sizeof(payload.progress));
+    payload.points = user.header.points;
+    const auto *raw = reinterpret_cast<const uint8_t *>(&payload);
+    const auto encoded = Huffman::encode(Huffman::Bytes(raw, raw + sizeof(payload)));
+    SnapshotHeader header{};
+    header.index = {static_cast<uint32_t>(snapshots_.size() + 1), user.header.student_id, timestamp,
+                    snapshots_.empty() ? sizeof(FileHeader) : snapshot_end(snapshots_.back().index), encoded.bit_length};
+    header.original_size = sizeof(payload);
+    header.points = payload.points;
+    for (const auto &p : payload.progress)
+    {
+        header.memorized += p.status == STATUS_MEMORIZED;
+        header.forgotten += p.status == STATUS_FORGOTTEN;
+    }
+    SHA256(raw, sizeof(payload), header.checksum);
+    if (!valid_payload(payload, header))
+        return false;
+    std::fstream data(dir_ / "snapshots.bin", READ_WRITE), index(dir_ / "snapshots.idx", READ_WRITE);
+    if (!data || !index)
+        return false;
+    data.seekp(static_cast<std::streamoff>(header.index.offset));
+    if (!write_record(data, header) || !write_record(data, encoded.frequencies) ||
+        !data.write(reinterpret_cast<const char *>(encoded.bytes.data()), encoded.bytes.size()) || !data.flush())
+        return false;
+    index.seekp(record_offset<SnapshotIndexRecord>(snapshots_.size()));
+    // Commit in this order: data, index record, index count, mirrored data count.
+    if (!write_record(index, header.index) || !index.flush() ||
+        !write_count(index, snapshots_.size() + 1) || !write_count(data, snapshots_.size() + 1))
+        return false;
+    snapshots_.push_back(header);
+    result = header;
+    return true;
+}
+
+bool BinaryStorage::load_snapshot(uint32_t id, SnapshotPayload &payload) const
+{
+    if (id == 0 || id > snapshots_.size())
+        return false;
+    const auto &expected = snapshots_[id - 1];
+    std::ifstream data(dir_ / "snapshots.bin", std::ios::binary);
+    data.seekg(static_cast<std::streamoff>(expected.index.offset));
+    SnapshotHeader header{};
+    Huffman::Encoded encoded;
+    if (!read_record(data, header) || !valid_snapshot_header(header, expected.index) ||
+        std::memcmp(&header, &expected, sizeof(header)) != 0 || !read_record(data, encoded.frequencies))
+        return false;
+    encoded.bit_length = header.index.bit_length;
+    encoded.bytes.resize((uint64_t(encoded.bit_length) + 7) / 8);
+    if (!data.read(reinterpret_cast<char *>(encoded.bytes.data()), encoded.bytes.size()))
+        return false;
+    Huffman::Bytes decoded;
+    if (!Huffman::decode(encoded, sizeof(SnapshotPayload), decoded))
+        return false;
+    uint8_t checksum[32];
+    SHA256(decoded.data(), decoded.size(), checksum);
+    if (std::memcmp(checksum, header.checksum, sizeof(checksum)) != 0)
+        return false;
+    SnapshotPayload candidate{};
+    std::memcpy(&candidate, decoded.data(), sizeof(candidate));
+    if (!valid_payload(candidate, header))
+        return false;
+    payload = candidate;
+    return true;
+}
+
+// One recovery journal for the whole restored record, not 564 separate writes.
+#pragma pack(push, 1)
+struct BinaryStorage::PendingRestore
+{
+    UserDiskRecord user;
+    HistoryRecord event;
+    uint64_t history_index;
+};
+#pragma pack(pop)
+
+bool BinaryStorage::restore_snapshot(const UserDiskRecord &user, const HistoryRecord &event)
+{
+    const auto path = dir_ / "restore.pending", temp = dir_ / "restore.tmp";
+    if (fs::exists(path) || fs::exists(dir_ / "memorization.pending"))
+        return false;
+    std::ifstream history(dir_ / "history.log", std::ios::binary);
+    FileHeader header{};
+    if (!read_header(history, header) || header.version != FileVersion::Initial)
+        return false;
+    history.close();
+    const PendingRestore pending{user, event, header.record_count};
+    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+    if (!write_record(out, make_data_header(1)) || !write_record(out, pending))
+        return false;
+    out.close();
+    if (!out)
+        return false;
+    fs::rename(temp, path);
+    return apply_restore(pending) && fs::remove(path);
+}
+
+bool BinaryStorage::recover_restore()
+{
+    const auto path = dir_ / "restore.pending";
+    if (!fs::exists(path))
+        return true;
+    std::ifstream in(path, std::ios::binary);
+    FileHeader header{};
+    PendingRestore pending{};
+    if (!read_header(in, header) || header.version != FileVersion::Initial || header.record_count != 1 ||
+        !read_record(in, pending))
+        return false;
+    in.close();
+    return apply_restore(pending) && fs::remove(path);
+}
+
+bool BinaryStorage::apply_restore(const PendingRestore &pending)
+{
+    const auto &event = pending.event;
+    if (event.student_id != pending.user.header.student_id || event.ayah_id != WHOLE_PROGRESS ||
+        event.event_type != EVENT_RESTORE || event.result != HistoryResult::Success)
+        return false;
+    for (const auto &p : pending.user.progress)
+        if (p.status > STATUS_FORGOTTEN || p.last_result > RevisionResult::Fail ||
+            (p.status == STATUS_MEMORIZED ? p.due_minutes == 0 : p.due_minutes != 0))
+            return false;
+    std::fstream users(dir_ / "users.bin", READ_WRITE), history(dir_ / "history.log", READ_WRITE);
+    FileHeader uh{}, hh{};
+    if (!read_header(users, uh) || !read_header(history, hh) ||
+        uh.version != FileVersion::Initial || hh.version != FileVersion::Initial ||
+        uh.record_count > MAX_USERS || event.student_id >= uh.record_count ||
+        !has_records(users, record_offset<UserDiskRecord>(uh.record_count)) ||
+        hh.record_count < pending.history_index || hh.record_count - pending.history_index > 1)
+        return false;
+    users.seekp(record_offset<UserDiskRecord>(event.student_id));
+    if (!write_record(users, pending.user) || !users.flush())
+        return false;
+    if (hh.record_count > pending.history_index)
+        return true;
+    history.seekp(record_offset<HistoryRecord>(pending.history_index));
+    return write_record(history, event) && bool(history.flush()) && write_count(history, hh.record_count + 1);
 }

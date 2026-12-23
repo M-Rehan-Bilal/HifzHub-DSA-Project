@@ -139,6 +139,25 @@ struct SnapshotIndexRecord
     uint32_t bit_length;
 };
 
+// Snapshot contains only learning state, never credentials or quota.
+struct SnapshotPayload
+{
+    AyahProgress progress[JUZ_AMMA_COUNT];
+    uint32_t points;
+};
+
+struct SnapshotHeader
+{
+    SnapshotIndexRecord index;
+    uint32_t original_size;
+    uint32_t points;
+    uint16_t memorized;
+    uint16_t forgotten;
+    uint8_t checksum[32]; // SHA-256 of the uncompressed payload
+};
+
+constexpr uint16_t WHOLE_PROGRESS = UINT16_MAX; // history event, not an ayah ID
+
 struct SystemConfig
 {
     uint32_t max_submissions_per_window = 15;
@@ -162,3 +181,5 @@ static_assert(sizeof(HistoryRecord) == 24);
 static_assert(sizeof(HistoryIndexRecord) == 16);
 static_assert(sizeof(SnapshotIndexRecord) == 28);
 static_assert(sizeof(SystemConfig) == 48);
+static_assert(sizeof(SnapshotPayload) == 4516);
+static_assert(sizeof(SnapshotHeader) == 72);
