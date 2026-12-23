@@ -172,6 +172,15 @@ struct SystemConfig
 };
 #pragma pack(pop)
 
+// Every revision interval must be at least as long as the previous one.
+inline bool revision_ladder_ordered(const SystemConfig &config)
+{
+    for (std::size_t i = 1; i < REVISION_STEP_COUNT; ++i)
+        if (config.revision_intervals_minutes[i] < config.revision_intervals_minutes[i - 1])
+            return false;
+    return true;
+}
+
 static_assert(sizeof(FileHeader) == 16);
 static_assert(sizeof(AyahRecord) == 644);
 static_assert(sizeof(AyahProgress) == 8);

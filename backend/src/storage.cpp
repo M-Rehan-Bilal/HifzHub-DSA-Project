@@ -4,6 +4,7 @@
 
 #include <cstring>
 #include <fstream>
+#include <iostream>
 #include <utility>
 
 namespace
@@ -211,12 +212,28 @@ bool BinaryStorage::load_config(SystemConfig &config)
         if (interval < MIN_REVISION_DELAY_MINUTES || interval > MAX_REVISION_INTERVAL_MINUTES)
             return false;
     }
-    return !legacy || save_config(config);
+    // Repair old descending ladders without shortening any interval.
+    // Existing scheduled revision timestamps are not changed.
+    bool repaired = false;
+    for (std::size_t i = 1; i < REVISION_STEP_COUNT; ++i)
+    {
+        if (config.revision_intervals_minutes[i] < config.revision_intervals_minutes[i - 1])
+        {
+            config.revision_intervals_minutes[i] = config.revision_intervals_minutes[i - 1];
+            repaired = true;
+        }
+    }
+    if (repaired)
+        std::cerr << "Corrected descending revision intervals in config.bin.\n";
+    return (!legacy && !repaired) || save_config(config);
 }
 
 // Save system configuration (atomic: temp file, then rename).
 bool BinaryStorage::save_config(const SystemConfig &config)
 {
+    if (!revision_ladder_ordered(config))
+        return false;
+
     for (const auto interval : config.revision_intervals_minutes)
         if (interval < MIN_REVISION_DELAY_MINUTES || interval > MAX_REVISION_INTERVAL_MINUTES)
             return false;

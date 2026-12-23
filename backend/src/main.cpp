@@ -13,6 +13,16 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <stdexcept>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <termios.h>
+#include <unistd.h>
+#endif
 #include <functional>
 #include <initializer_list>
 #include <iostream>
@@ -78,12 +88,26 @@ namespace
     }
 
     // Call with the state mutex held.
-    std::optional<uint32_t> student_id(const ServerState &state, const Request &request)
+    std::optional<uint32_t> account_id(const ServerState &state, const Request &request)
     {
         const auto it = state.sessions.find(bearer_token(request));
         if (it == state.sessions.end())
             return std::nullopt;
         return it->second;
+    }
+
+    // Personal learning endpoints require a student account.
+    std::optional<uint32_t> require_student(const ServerState &state,
+                                            const Request &req, Response &res)
+    {
+        const auto id = account_id(state, req);
+        if (!id)
+            error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+        else if (state.users[*id].header.is_admin == UserRole::Admin)
+            error(res, StatusCode::Forbidden_403, "Use a student account for learning features.");
+        else
+            return id;
+        return std::nullopt;
     }
 
     bool credentials(const Request &request, std::string &username, std::string &password)
@@ -92,23 +116,14 @@ namespace
                auth::valid_username(username, MAX_USERNAME_LEN) && !password.empty();
     }
 
-    void dispatch(ServerState &state,
-                  MutationRequest &request,
-                  Response &response)
+    void dispatch(ServerState &state, MutationRequest &request, Response &response)
     {
         if (!state.queue.push(request))
-        {
-            return error(
-                response,
-                StatusCode::ServiceUnavailable_503,
-                "Server busy or shutting down. Please try again.");
-        }
+            return error(response, StatusCode::ServiceUnavailable_503, "Server busy or shutting down. Please try again.");
 
         std::unique_lock<std::mutex> lock(request.mutex);
-
         request.completed.wait(lock, [&request]
                                { return request.done; });
-
         send_json(response, request.status, request.response);
     }
 
@@ -210,9 +225,8 @@ namespace
         server.Get("/ayahs/nearest", [&](const Request &req, Response &res)
                    {
             std::shared_lock<std::shared_mutex> lock(state.mutex);
-            const auto user = student_id(state, req);
-            if (!user)
-                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            const auto user = require_student(state, req, res);
+            if (!user) return;
 
             const int from = req.has_param("from") ? parse_number(req.get_param_value("from")) : 0;
             if (from < 0 || from >= static_cast<int>(state.ayahs.size()))
@@ -266,9 +280,8 @@ namespace
                 return error(res, StatusCode::NotFound_404, "Surah not found.");
 
             std::shared_lock<std::shared_mutex> lock(state.mutex);
-            const auto user = student_id(state, req);
-            if (!user)
-                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            const auto user = require_student(state, req, res);
+            if (!user) return;
 
             const auto &progress = state.users[*user].progress;
             int total = 0;
@@ -403,8 +416,8 @@ namespace
             }
             dispatch(state, mutation, res); });
 
-        server.Post("/login", [&](const Request &req, Response &res)
-                    {
+        auto login = [&state](const Request &req, Response &res, UserRole role)
+        {
             std::string username, password;
             if (!credentials(req, username, password) || !auth::valid_password(password))
             {
@@ -428,6 +441,9 @@ namespace
                 return error(res, StatusCode::Unauthorized_401, "Invalid username or password.");
             }
 
+            if (account.is_admin != role)
+                return error(res, StatusCode::Unauthorized_401, "Invalid username or password.");
+
             const auto token = auth::make_token();
             if (token.empty())
                 return error(res, StatusCode::InternalServerError_500, "Could not create a session.");
@@ -441,7 +457,12 @@ namespace
             send_json(res, StatusCode::OK_200,
                       "{\"student_id\":" + std::to_string(id) +
                           ",\"token\":" + json::quote(token) +
-                          ",\"is_admin\":" + std::to_string(static_cast<unsigned>(account.is_admin)) + "}"); });
+                          ",\"is_admin\":" + std::to_string(static_cast<unsigned>(account.is_admin)) + "}");
+        };
+        server.Post("/login", [login](const Request &req, Response &res)
+                    { login(req, res, UserRole::Student); });
+        server.Post("/admin/login", [login](const Request &req, Response &res)
+                    { login(req, res, UserRole::Admin); });
 
         server.Post("/logout", [&](const Request &req, Response &res)
                     {
@@ -463,9 +484,8 @@ namespace
                 return send_json(res, StatusCode::OK_200, ayah_json(ayah, nullptr));
 
             std::shared_lock<std::shared_mutex> lock(state.mutex);
-            const auto user = student_id(state, req);
-            if (!user)
-                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            const auto user = require_student(state, req, res);
+            if (!user) return;
             send_json(res, StatusCode::OK_200, ayah_json(ayah, &state.users[*user].progress[id])); });
 
         // Ayat of one Surah, sorted by number, due, accuracy or progress (merge sort).
@@ -481,9 +501,8 @@ namespace
                              "Use sort=number, due, accuracy or progress.");
 
             std::shared_lock<std::shared_mutex> lock(state.mutex);
-            const auto user = student_id(state, req);
-            if (!user)
-                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            const auto user = require_student(state, req, res);
+            if (!user) return;
 
             const auto &progress = state.users[*user].progress;
             const auto first = std::lower_bound(
@@ -556,9 +575,8 @@ namespace
         server.Get("/progress", [&](const Request &req, Response &res)
                    {
             std::shared_lock<std::shared_mutex> lock(state.mutex);
-            const auto id = student_id(state, req);
-            if (!id)
-                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            const auto id = require_student(state, req, res);
+            if (!id) return;
 
             const auto &user = state.users[*id];
             unsigned counts[AYAH_STATUS_COUNT]{};
@@ -594,9 +612,8 @@ namespace
             // Only in-memory state changes here (stale-entry cleanup and the open quiz),
             // so this is answered directly and nothing is queued for disk.
             std::unique_lock<std::shared_mutex> lock(state.mutex);
-            const auto id = student_id(state, req);
-            if (!id)
-                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            const auto id = require_student(state, req, res);
+            if (!id) return;
 
             auto &user = state.users[*id];
             auto &runtime = state.runtime[*id];
@@ -674,10 +691,10 @@ namespace
         server.Get("/snapshots", [&](const Request &req, Response &res)
                    {
             std::shared_lock<std::shared_mutex> lock(state.mutex);
-            const auto id = student_id(state, req);
+            const auto id = account_id(state, req);
             if (!id) return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
             const bool admin = state.users[*id].header.is_admin == UserRole::Admin;
-            // Admins can list all snapshots, or filter to their own on the student page.
+            // Admins list student snapshots; students only see their own.
             const bool own = req.has_param("own") && req.get_param_value("own") == "1";
             std::string body = "{\"snapshots\":[";
             bool first = true;
@@ -686,6 +703,7 @@ namespace
             {
                 const auto &s = *it;
                 const auto &entry = s.index;
+                if (state.users[entry.student_id].header.is_admin == UserRole::Admin) continue;
                 if (entry.student_id != *id && (!admin || own)) continue;
                 if (!first) body += ',';
                 first = false;
@@ -726,7 +744,7 @@ namespace
         server.Get("/admin/config", [&](const Request &req, Response &res)
                    {
             std::shared_lock<std::shared_mutex> lock(state.mutex);
-            const auto id = student_id(state, req);
+            const auto id = account_id(state, req);
             if (!id)
                 return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
             if (state.users[*id].header.is_admin != UserRole::Admin)
@@ -734,10 +752,12 @@ namespace
                 return error(res, StatusCode::Forbidden_403, "Only admins can view settings.");
             }
 
-            uint64_t memorized = 0, due_now = 0;
+            uint64_t students = 0, memorized = 0, due_now = 0, snapshots = 0;
             const auto now = now_minutes();
             for (const auto &user : state.users)
             {
+                if (user.header.is_admin == UserRole::Admin) continue;
+                ++students;
                 for (const auto &progress : user.progress)
                 {
                     if (progress.status == STATUS_MEMORIZED)
@@ -747,6 +767,10 @@ namespace
                     }
                 }
             }
+
+            for (const auto &snapshot : state.storage.snapshots())
+                if (state.users[snapshot.index.student_id].header.is_admin == UserRole::Student)
+                    ++snapshots;
 
             const auto &c = state.config;
             const std::string config = json_object({
@@ -765,11 +789,11 @@ namespace
             });
 
             const std::string stats = json_object({
-                {"students", state.users.size()},
+                {"students", students},
                 {"memorized", memorized},
                 {"revision_queue", memorized},
                 {"due_now", due_now},
-                {"snapshots", state.storage.snapshots().size()},
+                {"snapshots", snapshots},
             });
 
             send_json(res, StatusCode::OK_200, "{\"config\":" + config + ",\"stats\":" + stats + "}"); });
@@ -783,6 +807,12 @@ namespace
                              "Every setting must be a whole number in its allowed range.");
             }
 
+            if (!revision_ladder_ordered(next))
+            {
+                return error(res, StatusCode::BadRequest_400,
+                             "Each revision step must be at least as long as the previous step.");
+            }
+
             MutationRequest mutation(MutationType::UpdateConfig);
             mutation.token = bearer_token(req);
             mutation.config = next;
@@ -794,8 +824,7 @@ namespace
         server.Get("/leaderboard", [&](const Request &req, Response &res)
                    {
             std::shared_lock<std::shared_mutex> lock(state.mutex);
-            if (!student_id(state, req))
-                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            if (!require_student(state, req, res)) return;
 
             // Reverse in-order walk of the AVL tree: best students first.
             std::string body = "{\"leaders\":[";
@@ -818,9 +847,8 @@ namespace
         server.Get("/history", [&](const Request &req, Response &res)
                    {
             std::shared_lock<std::shared_mutex> lock(state.mutex);
-            const auto id = student_id(state, req);
-            if (!id)
-                return error(res, StatusCode::Unauthorized_401, "Sign in to continue.");
+            const auto id = require_student(state, req, res);
+            if (!id) return;
 
             uint64_t from = 0;
             uint64_t to = UINT64_MAX;
@@ -906,13 +934,16 @@ namespace
             if (!state.usernames.emplace(name, id).second)
                 return false;
             state.username_filter.add(name);
-            state.leaderboard.insert(RankKey{user.header.points, name});
+            if (user.header.is_admin == UserRole::Student)
+                state.leaderboard.insert(RankKey{user.header.points, name});
         }
 
         // Each student's revision heap, rebuilt from the saved progress.
         state.runtime.resize(state.users.size());
         for (std::size_t id = 0; id < state.users.size(); ++id)
         {
+            if (state.users[id].header.is_admin == UserRole::Admin)
+                continue;
             if (has_saved_quiz_usage(state.users[id].header))
                 state.runtime[id].window_submissions_used = saved_quiz_usage(state.users[id].header);
             for (std::size_t ayah = 0; ayah < JUZ_AMMA_COUNT; ++ayah)
@@ -937,7 +968,8 @@ namespace
         {
             state.history.insert(record.timestamp, record);
 
-            if (record.student_id < state.runtime.size())
+            if (record.student_id < state.runtime.size() &&
+                state.users[record.student_id].header.is_admin == UserRole::Student)
             {
                 auto &runtime = state.runtime[record.student_id];
                 const auto &header = state.users[record.student_id].header;
@@ -953,12 +985,146 @@ namespace
         }
         return true;
     }
+    // Prevent two updated processes from writing the same data directory.
+    // The operating system releases the lock when the process exits.
+    class DataDirectoryLock
+    {
+#ifdef _WIN32
+        HANDLE handle = INVALID_HANDLE_VALUE;
+#else
+        int fd = -1;
+#endif
+    public:
+        explicit DataDirectoryLock(const std::filesystem::path &dir)
+        {
+            const auto path = dir / "hifzhub.lock";
+#ifdef _WIN32
+            handle = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (handle == INVALID_HANDLE_VALUE)
+                throw std::runtime_error("Data directory is busy or inaccessible. Stop the server first.");
+#else
+            fd = open(path.c_str(), O_CREAT | O_RDWR, 0600);
+            if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) != 0)
+            {
+                if (fd >= 0)
+                    close(fd);
+                throw std::runtime_error("Data directory is busy or inaccessible. Stop the server first.");
+            }
+#endif
+        }
+        ~DataDirectoryLock()
+        {
+#ifdef _WIN32
+            CloseHandle(handle);
+#else
+            close(fd);
+#endif
+        }
+        DataDirectoryLock(const DataDirectoryLock &) = delete;
+        DataDirectoryLock &operator=(const DataDirectoryLock &) = delete;
+    };
+
+    // Read the password without echo on an interactive terminal.
+    bool read_password(const char *prompt, std::string &password)
+    {
+        std::cout << prompt << std::flush;
+#ifdef _WIN32
+        HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+        DWORD mode = 0;
+        const bool console = GetConsoleMode(input, &mode) != 0;
+        if (console && !SetConsoleMode(input, mode & ~ENABLE_ECHO_INPUT))
+            return false;
+        const bool ok = bool(std::getline(std::cin, password));
+        if (console)
+            SetConsoleMode(input, mode);
+#else
+        termios mode{};
+        const bool console = isatty(STDIN_FILENO);
+        if (console)
+        {
+            if (tcgetattr(STDIN_FILENO, &mode) != 0)
+                return false;
+            termios hidden = mode;
+            hidden.c_lflag &= ~ECHO;
+            if (tcsetattr(STDIN_FILENO, TCSANOW, &hidden) != 0)
+                return false;
+        }
+        const bool ok = bool(std::getline(std::cin, password));
+        if (console)
+            tcsetattr(STDIN_FILENO, TCSANOW, &mode);
+#endif
+        std::cout << '\n';
+        return ok;
+    }
+
+    int create_admin(const char *data_dir)
+    {
+        DataDirectoryLock lock(data_dir);
+        ServerState state(data_dir);
+        if (!load_state(state))
+        {
+            std::cerr << "Could not load the binary files in " << data_dir << ".\n";
+            return 1;
+        }
+        if (state.users.size() >= MAX_USERS)
+        {
+            std::cerr << "Maximum account capacity reached.\n";
+            return 1;
+        }
+
+        std::string username, password, confirmation;
+        std::cout << "Admin username: " << std::flush;
+        if (!std::getline(std::cin, username) ||
+            !auth::valid_username(username, MAX_USERNAME_LEN) ||
+            username.front() == ' ' || username.back() == ' ' ||
+            is_username_taken(state, username))
+        {
+            std::cerr << "Invalid or already registered username.\n";
+            return 1;
+        }
+        if (!read_password("Admin password (8-128 bytes): ", password) ||
+            !auth::valid_password(password) ||
+            !read_password("Confirm password: ", confirmation) || password != confirmation)
+        {
+            std::cerr << "Invalid password or passwords do not match.\n";
+            return 1;
+        }
+
+        UserDiskRecord admin{};
+        admin.header.student_id = static_cast<uint32_t>(state.users.size());
+        std::memcpy(admin.header.username, username.data(), username.size());
+        admin.header.is_admin = UserRole::Admin;
+        if (!auth::create_password(password, admin.header.password_salt, admin.header.password_hash))
+        {
+            std::cerr << "Could not create account credentials.\n";
+            return 1;
+        }
+        OPENSSL_cleanse(password.data(), password.size());
+        OPENSSL_cleanse(confirmation.data(), confirmation.size());
+        if (!state.storage.append_user(admin))
+        {
+            std::cerr << "Could not save administrator.\n";
+            return 1;
+        }
+        std::cout << "Administrator created successfully.\n";
+        return 0;
+    }
 } // namespace
 
 int main(int argc, char *argv[])
 {
     try
     {
+        if (argc > 1 && std::string_view(argv[1]) == "--create-admin")
+        {
+            if (argc > 3)
+            {
+                std::cerr << "Usage: hifzhub --create-admin [data-directory]\n";
+                return 1;
+            }
+            return create_admin(argc == 3 ? argv[2] : "data");
+        }
         const int port = argc > 1 ? parse_number(argv[1]) : DEFAULT_PORT;
         if (argc > 4 || port < 1 || port > UINT16_MAX)
         {
@@ -968,6 +1134,7 @@ int main(int argc, char *argv[])
 
         const auto *data_dir = argc > 2 ? argv[2] : "data";
         const auto *frontend_dir = argc > 3 ? argv[3] : "frontend";
+        DataDirectoryLock lock(data_dir);
         ServerState state(data_dir);
         if (!load_state(state))
         {

@@ -2668,10 +2668,6 @@ select {
     white-space: nowrap;
   }
 
-  .workspace-nav #admin-link {
-    white-space: nowrap;
-  }
-
   .workspace-nav .theme-switch {
     grid-column: 1/-1;
   }
@@ -2828,4 +2824,84 @@ select {
 .snapshot-card>button {
   align-self: flex-start;
   margin-top: auto;
+}
+
+
+/* Signed-in account controls: no links between student and admin workspaces. */
+.auth-role-switch {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  gap: .3rem .5rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1rem;
+  margin-top: 1rem;
+  color: var(--muted);
+  font-size: .85rem;
+  line-height: 1.5;
+}
+
+.auth-role-switch a {
+  color: var(--gold);
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.auth-role-switch a:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+
+.logout-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  white-space: nowrap;
+}
+
+.logout-icon {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.workspace-nav .topbar-end {
+  align-items: center;
+}
+
+@media(min-width:801px) {
+  .workspace-nav .topbar-end {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .65rem;
+  }
+
+  .workspace-nav .theme-switch {
+    grid-column: 2;
+    justify-self: end;
+  }
+
+  .workspace-nav #logout-btn {
+    grid-column: 1;
+    width: 100%;
+    min-height: 42px;
+  }
+}
+
+@media(max-width:560px) {
+  .student-body .workspace-nav .topbar-end {
+    justify-content: flex-end;
+  }
+
+  .workspace-nav #logout-btn {
+    flex: 0 1 auto;
+  }
 }

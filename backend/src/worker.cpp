@@ -99,7 +99,7 @@ namespace
         }
         if (state.users.size() >= MAX_USERS)
         {
-            return error(request, StatusCode::InsufficientStorage_507, "Maximum student capacity reached.");
+            return error(request, StatusCode::InsufficientStorage_507, "Maximum account capacity reached.");
         }
 
         const auto id = static_cast<uint32_t>(state.users.size());
@@ -109,7 +109,7 @@ namespace
         std::memcpy(user.header.password_hash, request.password_hash, sizeof(user.header.password_hash));
         std::memcpy(user.header.password_salt, request.password_salt, sizeof(user.header.password_salt));
         user.header.submissions_left = static_cast<uint16_t>(state.config.max_submissions_per_window);
-        user.header.is_admin = state.users.empty() ? UserRole::Admin : UserRole::Student;
+        user.header.is_admin = UserRole::Student;
         user.header.window_start = now_seconds();
         save_quiz_usage(user.header, 0);
 
@@ -420,6 +420,8 @@ namespace
         if (request.snapshot_id == 0 || request.snapshot_id > snapshots.size())
             return error(request, StatusCode::NotFound_404, "Snapshot not found.");
         const uint32_t owner = snapshots[request.snapshot_id - 1].index.student_id;
+        if (state.users[owner].header.is_admin == UserRole::Admin)
+            return error(request, StatusCode::Forbidden_403, "Administrator accounts have no learning snapshots.");
         if (*id != owner && state.users[*id].header.is_admin != UserRole::Admin)
             return error(request, StatusCode::Forbidden_403, "You can only restore your own snapshots.");
         SnapshotPayload payload{};
@@ -456,6 +458,7 @@ namespace
     void handle_mutation(ServerState &state, MutationRequest &request)
     {
         std::unique_lock<std::shared_mutex> lock(state.mutex);
+        const auto account = session_student(state, request.token);
 
         if (request.type == MutationType::Logout)
         {
@@ -472,6 +475,12 @@ namespace
         {
             // Allowed even in lock mode, so an admin can switch the lock off again.
             update_config(state, request);
+        }
+        else if (request.type != MutationType::Signup &&
+                 request.type != MutationType::RestoreSnapshot &&
+                 account && state.users[*account].header.is_admin == UserRole::Admin)
+        {
+            error(request, StatusCode::Forbidden_403, "Use a student account for learning features.");
         }
         else if (state.config.system_lock_mode == ConfigFlag::Enabled)
         {

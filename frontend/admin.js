@@ -147,13 +147,13 @@ function setConnection(state) {
   connected = state === "online";
   $("live-status").classList.toggle("is-offline", state === "offline");
   $("live-status").classList.toggle("is-connecting", state === "connecting");
-  $("live-text").textContent = ({online:"Connected",offline:"Offline",connecting:"Connecting"})[state];
+  $("live-text").textContent = ({ online: "Connected", offline: "Offline", connecting: "Connecting" })[state];
   renderSaveBar();
 }
 function renderOverview() {
   if (!saved) return;
   $("overview-ladder").replaceChildren(...INTERVALS.map((key, index) => h("li", {},
-    h("span", {class:"pill"}, h("strong", {}, humanMinutes(saved[key])), h("small", {}, INTERVAL_TIMING[index])))));
+    h("span", { class: "pill" }, h("strong", {}, humanMinutes(saved[key])), h("small", {}, INTERVAL_TIMING[index])))));
   $("summary-registrations").textContent = saved.allow_registrations ? "Open" : "Closed";
   $("summary-registrations").className = saved.allow_registrations ? "summary-on" : "summary-warn";
   $("summary-lock").textContent = saved.system_lock_mode ? "Active" : "Off";
@@ -189,7 +189,7 @@ function writeValue(key, value) {
     el.checked = Number(value) === 1;
   } else if (unitFor(key)) {
     // Preserve the chosen unit during polling if it already represents this value.
-    if (readValue(key) === value && !fieldProblem(el)) return;
+    if (readValue(key) === value && !valueProblem(el)) return;
     const factor = value >= MIN_INTERVAL && value % 1440 === 0 ? 1440 : value >= MIN_INTERVAL && value % 60 === 0 ? 60 : 1;
     unitFor(key).value = String(factor);
     updateIntervalBounds(key);
@@ -200,7 +200,7 @@ function writeValue(key, value) {
 }
 
 // Explicit validation works even while controls are temporarily disabled.
-function fieldProblem(el) {
+function valueProblem(el) {
   if (el.type === "checkbox") return "";
   const n = el.valueAsNumber;
   if (!Number.isFinite(n) || !Number.isInteger(n)) return "Enter a whole number.";
@@ -208,6 +208,20 @@ function fieldProblem(el) {
   if (n > Number(el.max)) return `The highest allowed value is ${el.max}.`;
   const unit = unitFor(el.id);
   if (unit && ![1, 60, 1440].includes(Number(unit.value))) return "Select a valid time unit.";
+  return "";
+}
+
+// Compare the converted minute values, not the displayed quantities.
+function fieldProblem(el) {
+  const problem = valueProblem(el);
+  if (problem) return problem;
+  const index = INTERVALS.indexOf(el.id);
+  if (index > 0) {
+    const previous = INTERVALS[index - 1];
+    if (!valueProblem($(previous)) && readValue(el.id) < readValue(previous)) {
+      return `Step ${index + 1} must be at least as long as Step ${index} (${humanMinutes(readValue(previous))}).`;
+    }
+  }
   return "";
 }
 
@@ -259,7 +273,7 @@ function renderField(key) {
 function renderLadder() {
   const items = INTERVALS.map((key, index) => h("li", {},
     h("span", { class: "pill" },
-      h("strong", {}, fieldProblem($(key)) ? "Invalid duration" : humanMinutes(readValue(key))),
+      h("strong", {}, fieldProblem($(key)) ? "Needs correction" : humanMinutes(readValue(key))),
       h("small", {}, INTERVAL_TIMING[index]))));
   $("ladder-preview").replaceChildren(...items);
 }
@@ -276,9 +290,9 @@ function renderBoostExample() {
 
 function renderLadderWarning() {
   if (!saved) return;
-  const invalid = INTERVALS.filter(key => saved[key] < MIN_INTERVAL || saved[key] > MAX_INTERVAL);
+  const invalid = INTERVALS.filter((key, i) => saved[key] < MIN_INTERVAL || saved[key] > MAX_INTERVAL || (i > 0 && saved[key] < saved[INTERVALS[i - 1]]));
   $("ladder-banner").hidden = invalid.length === 0;
-  if (invalid.length) $("ladder-banner-text").textContent = "The server returned an invalid duration. Correct the highlighted steps before saving.";
+  if (invalid.length) $("ladder-banner-text").textContent = "The saved ladder contains an invalid or decreasing duration. Correct the highlighted steps before saving.";
 }
 
 function renderSaveBar() {
@@ -389,10 +403,11 @@ function handleError(error) {
 function signIn(session) {
   generation++;
   admin = session;
-  try { sessionStorage.setItem(ADMIN_KEY, JSON.stringify(session)); } catch {}
+  try { sessionStorage.setItem(ADMIN_KEY, JSON.stringify(session)); } catch { }
   $("admin-whoami").textContent = session.username;
-  $("admin-whoami").hidden = false;
-  $("admin-logout").hidden = false;
+  $("admin-whoami").title = session.username;
+  $("admin-avatar").textContent = Array.from(session.username)[0]?.toUpperCase() || "A";
+  $("admin-session-controls").hidden = false;
   $("login-view").hidden = true;
   $("admin-view").hidden = false;
 
@@ -413,13 +428,15 @@ function signOut(message = "", kind = "") {
   connected = false;
   saved = null;
   busy = false;
-  try { sessionStorage.removeItem(ADMIN_KEY); } catch {}
-  $("admin-whoami").hidden = true;
-  $("admin-logout").hidden = true;
+  try { sessionStorage.removeItem(ADMIN_KEY); } catch { }
+  $("admin-session-controls").hidden = true;
+  $("admin-whoami").textContent = "";
+  $("admin-whoami").removeAttribute("title");
+  $("admin-avatar").textContent = "A";
   $("admin-view").hidden = true;
   $("login-view").hidden = false;
   $("admin-login").reset();
-  for (const id of ["stat-students","stat-memorized","stat-queue","stat-due-now","stat-snapshots","summary-registrations","summary-lock","summary-answers","summary-window","summary-points","summary-boost"]) $(id).textContent = "—";
+  for (const id of ["stat-students", "stat-memorized", "stat-queue", "stat-due-now", "stat-snapshots", "summary-registrations", "summary-lock", "summary-answers", "summary-window", "summary-points", "summary-boost"]) $(id).textContent = "—";
   $("admin-snapshot-list").replaceChildren();
   $("admin-snapshot-message").textContent = "";
   ++adminSnapshotSeq;
@@ -429,6 +446,8 @@ function signOut(message = "", kind = "") {
   $("ladder-banner").hidden = true;
   setMessage("");
   setLoginMessage(message, kind);
+  $("admin-username").focus({ preventScroll: true });
+  window.scrollTo(0, 0);
 }
 
 $("admin-username").addEventListener("keydown", event => {
@@ -457,10 +476,10 @@ $("admin-login").addEventListener("submit", async event => {
   button.disabled = true;
   setLoginMessage("Signing in…");
   try {
-    const data = await api("/login", { method: "POST", json: { username, password } });
+    const data = await api("/admin/login", { method: "POST", json: { username, password } });
     if (!data.is_admin) {
-      setLoginMessage("This account is not an admin.", "error");
-      api("/logout", { method: "POST", token: data.token }).catch(() => {});
+      setLoginMessage("Invalid username or password.", "error");
+      api("/logout", { method: "POST", token: data.token }).catch(() => { });
       return;
     }
     $("admin-password").value = "";
@@ -478,7 +497,7 @@ $("admin-logout").addEventListener("click", () => {
   if (hasEdits() && !window.confirm("You have unsaved changes. Sign out anyway?")) return;
   const token = admin?.token;
   signOut("You have signed out.");
-  if (token) api("/logout", { method: "POST", token }).catch(() => {});
+  if (token) api("/logout", { method: "POST", token }).catch(() => { });
 });
 
 /* ---------- Loading and saving ---------- */
@@ -649,16 +668,16 @@ async function loadAdminSnapshots() {
   const msg = $("admin-snapshot-message");
   const current = () => admin === session && seq === adminSnapshotSeq;
   try {
-    const {snapshots} = await api("/snapshots", {token:session.token});
+    const { snapshots } = await api("/snapshots", { token: session.token });
     if (!current()) return;
     $("admin-snapshot-list").replaceChildren(...(snapshots.length ? snapshots.map(s => {
-      const saving = Math.round(100 * (1 - s.stored_bytes/s.original_bytes));
-      const button = h("button", {class:"btn btn-ghost", type:"button"}, "Restore snapshot");
+      const saving = Math.round(100 * (1 - s.stored_bytes / s.original_bytes));
+      const button = h("button", { class: "btn btn-ghost", type: "button" }, "Restore snapshot");
       button.addEventListener("click", async () => {
         if (admin !== session || !window.confirm(`Restore snapshot #${s.snapshot_id} for ${s.username}? This replaces their progress and points, but keeps current quiz allowance and history.`)) return;
         button.disabled = true;
         try {
-          await api(`/snapshots/${s.snapshot_id}/restore`, {method:"POST",token:session.token});
+          await api(`/snapshots/${s.snapshot_id}/restore`, { method: "POST", token: session.token });
           if (admin !== session) return;
           msg.textContent = `Snapshot #${s.snapshot_id} restored for ${s.username}.`;
           await refresh();
@@ -670,12 +689,12 @@ async function loadAdminSnapshots() {
           }
         } finally { button.disabled = false; }
       });
-      return h("article", {class:"card snapshot-card"},
-        h("div", {class:"snapshot-heading"},h("h3",{},`Snapshot #${s.snapshot_id}`),h("span",{class:"muted small"},new Date(s.timestamp*1000).toLocaleString())),
-        h("strong",{},s.username),
-        h("div",{class:"snapshot-metrics"},...[["Memorized",s.memorized],["Forgotten",s.forgotten],["Points",s.points]].map(([label,value])=>h("div",{},h("span",{class:"muted small"},label),h("strong",{},value)))),
-        h("div",{class:"snapshot-storage"},h("strong",{},saving>=0?`${saving}% storage saved`:`${-saving}% larger with metadata`),h("p",{class:"muted small"},`${s.original_bytes} B original · ${s.encoded_bytes} B encoded · ${s.stored_bytes} B stored incl. metadata & index`)),button);
-    }) : [h("article", {class:"card"}, h("h3",{},"No snapshots saved"),h("p",{class:"muted small"},"Student backups will appear here."))]));
+      return h("article", { class: "card snapshot-card" },
+        h("div", { class: "snapshot-heading" }, h("h3", {}, `Snapshot #${s.snapshot_id}`), h("span", { class: "muted small" }, new Date(s.timestamp * 1000).toLocaleString())),
+        h("strong", {}, s.username),
+        h("div", { class: "snapshot-metrics" }, ...[["Memorized", s.memorized], ["Forgotten", s.forgotten], ["Points", s.points]].map(([label, value]) => h("div", {}, h("span", { class: "muted small" }, label), h("strong", {}, value)))),
+        h("div", { class: "snapshot-storage" }, h("strong", {}, saving >= 0 ? `${saving}% storage saved` : `${-saving}% larger with metadata`), h("p", { class: "muted small" }, `${s.original_bytes} B original · ${s.encoded_bytes} B encoded · ${s.stored_bytes} B stored incl. metadata & index`)), button);
+    }) : [h("article", { class: "card" }, h("h3", {}, "No snapshots saved"), h("p", { class: "muted small" }, "Student backups will appear here."))]));
   } catch (error) {
     if (current()) {
       if (error.status === 401 || error.status === 403) handleError(error);
@@ -683,7 +702,7 @@ async function loadAdminSnapshots() {
     }
   }
 }
-$("admin-snapshot-refresh").addEventListener("click",loadAdminSnapshots);
+$("admin-snapshot-refresh").addEventListener("click", loadAdminSnapshots);
 
 /* ---------- Start-up ---------- */
 
@@ -691,5 +710,5 @@ try {
   const stored = JSON.parse(sessionStorage.getItem(ADMIN_KEY));
   if (stored?.token) signIn(stored);
 } catch {
-  try { sessionStorage.removeItem(ADMIN_KEY); } catch {}
+  try { sessionStorage.removeItem(ADMIN_KEY); } catch { }
 }

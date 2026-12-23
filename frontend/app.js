@@ -320,6 +320,11 @@ authForm.addEventListener("submit", async event => {
     const data = await api(path, { method: "POST", json: { username, password } });
     passwordInput.value = "";
     setNotice(authMessage);
+    if (data.is_admin) {
+      await api("/logout", { method: "POST", token: data.token }).catch(() => { });
+      setNotice(authMessage, "Invalid username or password.", "error");
+      return;
+    }
     await startSession({
       username,
       token: data.token,
@@ -347,8 +352,8 @@ async function startSession(session) {
   state.session = session;
   sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
   $("whoami").textContent = session.username;
-  document.querySelector(".account-avatar").textContent = session.username.slice(0, 1).toUpperCase();
-  $("admin-link").classList.toggle("hidden", !session.isAdmin);
+  $("whoami").title = session.username;
+  document.querySelector(".account-avatar").textContent = Array.from(session.username)[0]?.toUpperCase() || "H";
   authView.classList.add("hidden");
   appView.classList.remove("hidden");
 
@@ -381,8 +386,13 @@ function endSession(message = "", kind = "") {
   appView.classList.add("hidden");
   authView.classList.remove("hidden");
   authForm.reset();
+  $("whoami").textContent = "";
+  $("whoami").removeAttribute("title");
+  document.querySelector(".account-avatar").textContent = "H";
   setAuthMode("login");
   setNotice(authMessage, message, kind);
+  usernameInput.focus({ preventScroll: true });
+  window.scrollTo(0, 0);
 }
 
 // Empties every panel so the next student never sees the previous student's data.
@@ -1331,4 +1341,5 @@ try { localStorage.removeItem("hifzhub-text-scale"); } catch (_) { /* optional s
 setAuthMode("login");
 
 const savedSession = readSavedSession();
-if (savedSession) startSession(savedSession);
+if (savedSession?.isAdmin) endSession("Please sign in again.", "error");
+else if (savedSession) startSession(savedSession);

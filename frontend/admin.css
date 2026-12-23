@@ -1726,3 +1726,109 @@
   align-self: flex-start;
   margin-top: auto;
 }
+
+
+/* Separate login navigation from the authenticated administrator toolbar. */
+.admin-topbar .topbar-end {
+  justify-content: flex-end;
+  gap: .85rem;
+}
+
+.admin-session-controls {
+  display: flex;
+  align-items: center;
+  gap: .85rem;
+  min-width: 0;
+}
+
+.admin-session-controls .account-block {
+  width: auto;
+  margin: 0;
+}
+
+.admin-session-controls .account-copy .whoami {
+  max-width: 18ch;
+}
+
+.admin-session-controls .account-avatar {
+  width: 36px;
+  height: 36px;
+}
+
+.admin-login .auth-role-switch {
+  margin-top: 0;
+}
+
+/* Five saved intervals remain a readable list even in a narrow overview card. */
+#overview-ladder {
+  grid-template-columns: minmax(0, 1fr);
+  gap: .35rem;
+}
+
+#overview-ladder .pill {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: .5rem;
+  min-height: 0;
+  text-align: left;
+  padding: .5rem .7rem;
+}
+
+#overview-ladder .pill small {
+  grid-column: 1;
+  grid-row: 1;
+  margin: 0;
+}
+
+#overview-ladder .pill strong {
+  grid-column: 2;
+  grid-row: 1;
+  text-align: right;
+}
+
+@media(min-width:521px) {
+  .admin-body .stat-rich>div {
+    align-content: start;
+  }
+
+  .admin-body .stat-rich .stat-label {
+    min-height: 2.8em;
+  }
+}
+
+@media(max-width:660px) {
+  .admin-body .admin-topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .admin-body .admin-topbar .topbar-end:has(.admin-session-controls:not([hidden])) {
+    grid-column: 1/-1;
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .admin-session-controls {
+    flex: 1;
+    justify-content: space-between;
+    gap: .5rem;
+  }
+
+  .admin-session-controls .account-copy .whoami {
+    max-width: 12ch;
+  }
+}
+
+@media(max-width:380px) {
+  .admin-session-controls .account-avatar {
+    display: none;
+  }
+
+  .admin-session-controls .logout-action {
+    padding-inline: .55rem;
+  }
+
+  .admin-topbar .topbar-end {
+    gap: .5rem;
+  }
+}
